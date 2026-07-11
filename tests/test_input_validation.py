@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from io import StringIO
+
 import pandas as pd
 import pytest
 
 from moneybuffer.validation.input_validation import (
     FIELD_BOUNDS,
+    household_csv_template,
+    parse_household_csv,
     validate_household_inputs,
 )
 
@@ -300,3 +304,96 @@ def test_extreme_values_do_not_raise(field: str, extreme_value: float) -> None:
     row = _household(**{field: extreme_value})
     result = validate_household_inputs(row)
     assert isinstance(result, list)
+
+
+# ---------------------------------------------------------------------------
+# CSV upload — household_csv_template
+# ---------------------------------------------------------------------------
+
+
+def test_csv_template_contains_all_required_columns() -> None:
+    template = household_csv_template()
+    header = template.splitlines()[0]
+    for field in FIELD_BOUNDS:
+        assert field in header
+
+
+def test_csv_template_round_trips_through_parser() -> None:
+    row, messages = parse_household_csv(StringIO(household_csv_template()))
+    assert row is not None
+    assert messages == []
+    assert set(row.index) == set(FIELD_BOUNDS.keys())
+
+
+# ---------------------------------------------------------------------------
+# CSV upload — parse_household_csv
+# ---------------------------------------------------------------------------
+
+
+def _csv_row(**overrides: float) -> str:
+    values = dict.fromkeys(FIELD_BOUNDS, 0)
+    values.update(
+        {
+            "monthly_income": 2_800,
+            "rent_or_mortgage": 900,
+            "savings_balance": 1_000,
+        }
+    )
+    values.update(overrides)
+    header = ",".join(values.keys())
+    row = ",".join(str(v) for v in values.values())
+    return f"{header}\n{row}\n"
+
+
+def test_parse_valid_csv_returns_row_with_no_messages() -> None:
+    row, messages = parse_household_csv(StringIO(_csv_row()))
+    assert row is not None
+    assert messages == []
+    assert row["monthly_income"] == 2_800
+
+
+def test_parse_csv_missing_required_column_returns_none_with_error() -> None:
+    csv_text = _csv_row().replace("monthly_income,", "").replace("2800,", "", 1)
+    row, messages = parse_household_csv(StringIO(csv_text))
+    assert row is None
+    assert any("monthly_income" in m for m in messages)
+
+
+def test_parse_csv_non_numeric_value_returns_none_with_error() -> None:
+    csv_text = _csv_row(monthly_income="not-a-number")
+    row, messages = parse_household_csv(StringIO(csv_text))
+    assert row is None
+    assert any("monthly_income" in m for m in messages)
+
+
+def test_parse_csv_out_of_range_value_is_clipped_with_notice() -> None:
+    field_min, field_max = FIELD_BOUNDS["monthly_income"]
+    row, messages = parse_household_csv(
+        StringIO(_csv_row(monthly_income=field_max + 5_000))
+    )
+    assert row is not None
+    assert row["monthly_income"] == field_max
+    assert any("monthly_income" in m and "clipped" in m for m in messages)
+    assert field_min == 0  # sanity check the bound tuple shape
+
+
+def test_parse_csv_extra_rows_uses_first_row_with_notice() -> None:
+    csv_text = _csv_row() + "0," * (len(FIELD_BOUNDS) - 1) + "0\n"
+    row, messages = parse_household_csv(StringIO(csv_text))
+    assert row is not None
+    assert row["monthly_income"] == 2_800
+    assert any("2 rows" in m or "only the first row" in m for m in messages)
+
+
+def test_parse_csv_empty_file_returns_none_with_error() -> None:
+    header = ",".join(FIELD_BOUNDS.keys())
+    row, messages = parse_household_csv(StringIO(f"{header}\n"))
+    assert row is None
+    assert any("no data rows" in m.lower() for m in messages)
+
+
+def test_parse_csv_garbage_content_does_not_raise() -> None:
+    row, messages = parse_household_csv(StringIO("not,a,valid\ncsv\nfile{{{"))
+    assert row is None
+    assert isinstance(messages, list)
+    assert len(messages) >= 1

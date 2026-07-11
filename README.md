@@ -6,8 +6,8 @@
 **Live app:** [moneybuffer-uk.streamlit.app](https://moneybuffer-uk.streamlit.app/)
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
-[![Licence: not selected](https://img.shields.io/badge/licence-not%20selected-lightgrey.svg)](#licence)
-[![Tests: 148](https://img.shields.io/badge/tests-148-blue.svg)](tests/)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
+[![Tests: 169](https://img.shields.io/badge/tests-169-blue.svg)](tests/)
 [![Streamlit](https://img.shields.io/badge/streamlit-app-FF4B4B.svg)](https://streamlit.io/)
 
 MoneyBuffer UK is an educational public-interest fintech tool that helps households understand their financial buffer, simulate bill shocks, and identify scam-risk warning signs.
@@ -42,26 +42,43 @@ At the same time, scam attempts often use pressure, impersonation, suspicious li
 - **Action plan**: generates cautious educational prompts grouped into urgent, medium-term, and positive actions.
 - **Cross-feature alert**: when financial vulnerability and high scam-risk indicators appear together, a combined notice highlights the compounded risk of a mistaken payment.
 - **Synthetic household profiles**: includes UK-style fictional archetypes such as Stable Household, Payday Pressure, High Debt Burden, Irregular Income Worker, Low Savings Renter, and Mortgage Rate Shock Household.
+- **CSV budget upload**: optionally upload your own monthly budget as a CSV instead of using a demo household — a downloadable template is provided, values are validated and clipped to sensible bounds, and the file is processed only for the current session (never stored).
 
 ## UI Design
 
-The app UI is adapted from the MoneyBuffer UK HTML prototype.
-It uses the following design system:
+The app uses a "Statement Rail" design system: a real multi-page `st.navigation`
+sidebar app (dark by default, with a light toggle) rather than the original
+single-page anchor-scroll layout.
 
-- **Colour palette** — navy `#0D2218`, teal `#00A87A`, gold `#F5A623`,
-  light background `#F4F7F5`
-- **Typography** — Plus Jakarta Sans (loaded from Google Fonts when
-  online; falls back to Inter / Segoe UI / system-ui offline)
-- **Logo** — custom inline SVG shield/wallet/pound icon;
-  place a PNG version at `assets/logo_moneybuffer.png` to use it
-  in sidebar or header via `st.image`
+- **Colour palette** — warm parchment/near-black grounds with a single
+  disciplined gold/bronze accent (used only for the hero score ring, active
+  nav indicator, and primary buttons); risk bands get their own dedicated
+  colours (stable/watch/vulnerable/critical) so status and brand accent never
+  compete. Both light and dark palettes are full first-class themes, resolved
+  server-side (see `current_theme_mode()`/`palette()` in `theme.py`) rather
+  than left to the browser's `prefers-color-scheme`, so the product's
+  dark-by-default identity doesn't get silently overridden by a visitor's OS
+  setting.
+- **Typography** — Fraunces (serif, used narrowly for page titles, card group
+  titles, and risk-band pills) paired with Inter for everything else,
+  including all numeric data via `tabular-nums`.
+- **Logo** — a minimal thin-stroke inline-SVG mark (`logo_mark_html()`),
+  replacing the previous multi-colour shield/wallet/coin logo and all emoji
+  section icons app-wide.
+- **Charts** — a ring+numeral hero (replacing the old semicircular gauge), a
+  donut + ranked-list spending breakdown, a dumbbell before/after comparison
+  for the stress test, and a savings-runway line with a benchmark reference
+  and an explicit depletion marker — see `src/moneybuffer/ui/charts.py`.
 - **Theme module** — `src/moneybuffer/ui/theme.py` contains
-  `inject_brand_css()` and all HTML component helpers
-  (gauge, driver bars, cards, badges, action items)
+  `inject_brand_css()`, the light/dark palette, and all HTML component
+  helpers (hero, KPI tiles, cards, badges, action items).
 
 ## App Screenshots
 
-Current Streamlit screenshots:
+The screenshots below are from the previous single-page UI and predate the
+"Statement Rail" redesign — kept for now as a historical record of the MVP
+build. Refreshed screenshots of the new multi-page dark-by-default UI are a
+pending follow-up (see Roadmap).
 
 ![Financial Health Check](screenshots/health_check.png)
 
@@ -109,18 +126,31 @@ src/moneybuffer/
 |   `-- explanations.py      # Plain-English scam-risk explanations
 |-- recommendations/
 |   `-- action_engine.py     # Educational action-plan generation
-`-- reporting/
+|-- reporting/
+|-- ui/
+|   |-- theme.py             # "Statement Rail" design tokens + HTML components
+|   `-- charts.py            # Themed Plotly figures (donut, dumbbell, runway)
+`-- api/
+    `-- main.py              # Optional FastAPI scoring backend (see docs/api.md)
 ```
 
-The Streamlit interface lives in:
+The Streamlit interface is a real multi-page `st.navigation` app:
 
 ```text
-app/streamlit_app.py
+app/
+|-- streamlit_app.py      # Thin entrypoint: page config, sidebar chrome, routing
+|-- shared.py             # Household selection, data loading, scenario controls
+`-- sections/
+    |-- overview.py        # Hero score, KPI tiles, spending breakdown
+    |-- stress_test.py     # Bill shock simulator
+    |-- scam_shield.py     # Scam-risk checker
+    |-- action_plan.py     # Prioritised prompts, support links, exports
+    `-- learn.py           # How-to-use, full disclaimer, fairness/validation detail
 ```
 
 ## Methodology
 
-For a fuller explanation of the score rationale, assumptions, limitations, and future calibration plan, see [docs/scoring_rationale.md](docs/scoring_rationale.md).
+For a fuller explanation of the score rationale, assumptions, limitations, and future calibration plan, see [docs/scoring_rationale.md](docs/scoring_rationale.md). For the per-archetype fairness diagnostics (score distribution and risk-band mix per synthetic archetype, compared against the FCA's published low-resilience prevalence), see [docs/fairness_diagnostics.md](docs/fairness_diagnostics.md).
 
 ### Financial Resilience Score
 
@@ -145,11 +175,11 @@ These features are converted into transparent sub-scores from 0 to 100:
 The overall resilience score is a weighted blend:
 
 ```text
-0.30 * emergency_runway_score
-+ 0.20 * essential_spending_score
+0.32 * emergency_runway_score
++ 0.22 * essential_spending_score
 + 0.20 * debt_service_score
-+ 0.20 * surplus_score
-+ 0.10 * credit_dependency_score
++ 0.18 * surplus_score
++ 0.08 * credit_dependency_score
 ```
 
 Scores are clipped between 0 and 100.
@@ -277,6 +307,24 @@ Train and evaluate the optional synthetic scam classifier:
 python scripts/train_scam_classifier.py
 ```
 
+Run the fairness diagnostics and scam-checker validation reports:
+
+```bash
+python scripts/fairness_diagnostics.py
+python scripts/scam_checker_validation.py
+```
+
+## Optional API
+
+A minimal FastAPI backend exposes the same resilience-scoring and scam-risk logic as a JSON API, for programmatic or headless use:
+
+```bash
+pip install -e ".[api]"
+uvicorn moneybuffer.api.main:app --reload
+```
+
+See [docs/api.md](docs/api.md) for the full endpoint reference, request/response shapes, and curl examples.
+
 ## Streamlit Community Cloud Deployment
 
 MoneyBuffer UK can be deployed on Streamlit Community Cloud using the repository root and the following main file path:
@@ -329,16 +377,18 @@ against Python 3.11.
 
 ## Roadmap
 
-- CSV upload for users to explore their own local budget data.
 - Improved synthetic household and transaction generator.
-- TF-IDF scam classifier as an explainable baseline model.
-- FastAPI backend for scoring and scenario APIs.
-- Mobile app version.
-- Report export with clearer educational summaries.
-- Score calibration against FCA Financial Lives Survey and ONS distributions (see [RESPONSIBLE_AI.md](RESPONSIBLE_AI.md) and [docs/synthetic_data_benchmark.md](docs/synthetic_data_benchmark.md)).
-- Per-archetype fairness diagnostics (see [RESPONSIBLE_AI.md](RESPONSIBLE_AI.md)).
-- Scam checker validation set using published Action Fraud and FCA examples.
+- Report export with clearer educational summaries — the text report now folds
+  in the latest stress-test result; the PDF report does not yet.
+- Further score calibration against FCA Financial Lives Survey and ONS distributions — initial anchoring is done (see [docs/scoring_rationale.md](docs/scoring_rationale.md) and [docs/synthetic_data_benchmark.md](docs/synthetic_data_benchmark.md)), but archetype sampling weights have not yet been re-fitted to match real-world prevalence.
+- Refresh the app screenshots to reflect the "Statement Rail" redesign (see UI Design above).
+- **Phase 2 — a real installable app.** The Streamlit "Statement Rail" redesign
+  was phase 1, deliberately scoped to validate the design direction cheaply.
+  Phase 2 is a dedicated web/mobile frontend (React/Next.js as a PWA, or React
+  Native) built on top of the FastAPI backend already shipped (see
+  [docs/api.md](docs/api.md)), which cannot be a native/installable app on its
+  own — Streamlit is web-only.
 
 ## Licence
 
-No licence has been selected yet. MIT and Apache-2.0 are both reasonable options for an open public-interest prototype, but the project owner should choose before a `LICENSE` file is added.
+Released under the [MIT Licence](LICENSE).

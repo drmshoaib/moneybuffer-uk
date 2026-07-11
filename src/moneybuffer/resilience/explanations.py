@@ -118,7 +118,7 @@ def estimate_improvement_to_next_band(row: pd.Series) -> str:
         )
 
     if essential_spending > 0 and emergency_runway_score < 100:
-        runway_score_points = min(100 - emergency_runway_score, score_gap / 0.30)
+        runway_score_points = min(100 - emergency_runway_score, score_gap / 0.32)
         extra_runway_months = max(0.0, runway_score_points / 100 * 6)
         savings_increase = extra_runway_months * essential_spending
         return (

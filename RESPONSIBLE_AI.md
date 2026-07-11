@@ -1,6 +1,6 @@
 # Responsible AI Statement — MoneyBuffer UK
 
-**Version:** 0.1.0 | **Status:** MVP prototype | **Last reviewed:** May 2026
+**Version:** 0.1.0 | **Status:** MVP prototype | **Last reviewed:** July 2026
 
 ---
 
@@ -107,6 +107,8 @@ The scam checker uses a transparent, rule-based approach. Users should be aware 
 
 **False negatives:** Sophisticated or novel scam messages may not match the current rule set. The checker does not detect context, tone, or social engineering that does not use the specific phrases in the rule library. New scam patterns not present in the rule library will not be detected.
 
+**Measured evidence (July 2026):** These are not hypothetical concerns. [`docs/scam_checker_validation.md`](docs/scam_checker_validation.md) scores the rule engine against 38 independently hand-authored messages (18 scam, 20 legitimate, phrased separately from the synthetic training generator) and finds **22% recall** on scam messages and a **10% false-positive rate** on legitimate ones. The rule engine relies heavily on near-exact phrase matching, so realistically paraphrased scam messages are frequently missed, and ordinary messages that happen to mention "bank transfer" can be flagged. This confirms the checker should be treated as an illustrative early-warning prompt, not a reliable detector, and is tracked as a priority area for improvement in Section 9.
+
 **ML classifier (if present):** An optional TF-IDF logistic regression classifier is included as a proof-of-concept only. It is trained on a small number of synthetic examples and has not been validated against a representative real-world scam corpus. Its probability outputs and category predictions should not be treated as reliable indicators. The classifier is explicitly labelled experimental in the app interface.
 
 **Official channels:** Suspected fraud should always be reported through official channels — Action Fraud (actionfraud.police.uk), the user's bank fraud team, or the FCA ScamSmart checker (fca.org.uk/scamsmart). The MoneyBuffer UK scam checker is not a substitute for these services.
@@ -115,7 +117,7 @@ The scam checker uses a transparent, rule-based approach. Users should be aware 
 
 ## 8. Model Limitations
 
-**Scoring weights are judgement-based:** The resilience score weights (30% emergency runway, 20% essential spending, 20% debt service, 20% surplus, 10% credit dependency) reflect a reasonable MVP design assumption. They have not been validated against real outcome data such as default rates, hardship events, or debt advice referrals. A future calibration exercise using FCA Financial Lives Survey or ONS Wealth and Assets Survey distributions could produce more evidentially grounded weights.
+**Scoring weights are judgement-based:** The resilience score weights (32% emergency runway, 22% essential spending, 20% debt service, 18% surplus, 8% credit dependency as of the July 2026 calibration update — see [docs/scoring_rationale.md](docs/scoring_rationale.md)) reflect a reasonable MVP design assumption anchored to specific FCA Financial Lives 2024 and ONS Family Spending figures. They have not been validated against real outcome data such as default rates, hardship events, or debt advice referrals, and archetype sampling weights have not yet been re-fitted to match real-world prevalence (see [docs/fairness_diagnostics.md](docs/fairness_diagnostics.md) for the measured gap).
 
 **No real outcome validation:** The model has not been tested against ground-truth financial outcomes. It is not known whether a lower resilience score reliably predicts financial distress, or whether a higher score predicts stability. The model is illustrative only.
 
@@ -133,9 +135,9 @@ The following improvements are planned to address the limitations described abov
 
 | Area | Planned action |
 |---|---|
-| Score calibration | Compare synthetic household score distributions to FCA Financial Lives Survey and ONS Wealth and Assets Survey medians by income decile |
-| Fairness diagnostics | Add per-archetype score distribution analysis to identify systematic under- or over-scoring by household type |
-| Scam checker validation | Build a validation set using publicly available Action Fraud and FCA published example scam messages |
+| Score calibration | **Partially done (July 2026)** — control-point breakpoints and weights are now anchored to specific FCA Financial Lives 2024 and ONS Family Spending figures (see [docs/scoring_rationale.md](docs/scoring_rationale.md)); archetype-level income-decile calibration is still outstanding |
+| Fairness diagnostics | **Done (July 2026)** — per-archetype score distribution and risk-band mix, compared against the FCA's ~25% low-resilience prevalence, is in [docs/fairness_diagnostics.md](docs/fairness_diagnostics.md) |
+| Scam checker validation | **Done (July 2026)** — an independent, hand-authored validation set and measured precision/recall/false-positive rate is in [docs/scam_checker_validation.md](docs/scam_checker_validation.md). Recall is low (22%); improving rule-pattern coverage and/or the ML layer is now a priority follow-up |
 | Score sensitivity analysis | Publish a sensitivity table showing how score changes when each sub-score weight is varied ±10 percentage points |
 | User testing | Conduct structured user testing with target groups including renters, irregular-income workers, and people with caring responsibilities |
 | Accessibility review | Review the Streamlit interface against WCAG 2.1 AA guidelines |

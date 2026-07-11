@@ -20,26 +20,45 @@ SUB_SCORE_COLUMNS = [
 # Control-point tables
 # Each table is a list of (x, y) pairs sorted by x ascending.
 # Values outside the defined range clamp to the first or last y.
+#
+# Breakpoints are anchored to published UK statistics rather than chosen from
+# scratch (see docs/scoring_rationale.md Section 3 and
+# docs/synthetic_data_benchmark.md Section 4 for the full citation table):
+#   - FCA Financial Lives 2024: 10% of UK adults hold no cash savings and a
+#     further 21% hold less than £1,000 (~31% combined sit below roughly one
+#     month of essential-spending runway); 18% (9.5m) are over-indebted; 14%
+#     feel heavily burdened by bills/credit commitments.
+#   - ONS Family Spending (FYE 2024/2025): housing+fuel+power average 18% of
+#     household expenditure nationally (27% for the poorest income quintile);
+#     combined with food (~11%), transport (~14%), and communications (~3%),
+#     typical essential spending sits around 45-46% of expenditure, rising
+#     well above 60% for lower-income households.
+#   - MoneyHelper/StepChange: 3 months of essential spending as a minimum
+#     savings buffer, 6 months as an ideal target.
+# These remain MVP-level anchors (see "Known Limitations" in
+# docs/scoring_rationale.md), not a fitted statistical model.
 # ---------------------------------------------------------------------------
 
 _RUNWAY_POINTS: list[tuple[float, float]] = [
     (0.0, 0.0),
-    (1.0, 30.0),
-    (3.0, 70.0),
-    (6.0, 100.0),
+    (1.0, 25.0),  # ~31% of UK adults hold less than this buffer (FCA 2024)
+    (3.0, 65.0),  # MoneyHelper/StepChange minimum guidance, not the ideal target
+    (6.0, 100.0),  # MoneyHelper/StepChange ideal emergency-savings target
 ]
 
 _ESSENTIAL_SPENDING_POINTS: list[tuple[float, float]] = [
-    (0.45, 100.0),
-    (0.60, 75.0),
-    (0.75, 40.0),
+    (0.45, 100.0),  # ~ONS national average essential spending share
+    (0.60, 70.0),  # above-average burden, approaching poorest-quintile territory
+    (0.75, 35.0),
     (0.90, 0.0),
 ]
 
 _DEBT_SERVICE_POINTS: list[tuple[float, float]] = [
     (0.10, 100.0),
     (0.20, 75.0),
-    (0.30, 40.0),
+    (0.30, 40.0),  # near the debt-service level where UK adults self-report
+    # repayments as a heavy burden (FCA 2024: 18% over-indebted, 14% heavily
+    # burdened by bills/credit commitments)
     (0.50, 0.0),
 ]
 
@@ -140,11 +159,11 @@ def calculate_resilience_score(df: pd.DataFrame | pd.Series) -> pd.DataFrame:
 
     scored["resilience_score"] = (
         (
-            0.30 * scored["emergency_runway_score"]
-            + 0.20 * scored["essential_spending_score"]
+            0.32 * scored["emergency_runway_score"]
+            + 0.22 * scored["essential_spending_score"]
             + 0.20 * scored["debt_service_score"]
-            + 0.20 * scored["surplus_score"]
-            + 0.10 * scored["credit_dependency_score"]
+            + 0.18 * scored["surplus_score"]
+            + 0.08 * scored["credit_dependency_score"]
         )
         .clip(lower=0, upper=100)
         .round(1)

@@ -1,483 +1,330 @@
-"""MoneyBuffer UK — brand CSS injection and HTML component helpers.
+"""MoneyBuffer UK — "Statement Rail" design system.
 
-Design system adapted from the MoneyBuffer UK HTML prototype.
-Colour tokens, typography, card/badge/gauge/driver-bar components.
+Warm parchment (light) / near-black (dark) palette with a single
+disciplined gold/bronze accent, Fraunces for headings and band pills,
+Inter (tabular numerals) for everything else including all numeric data.
+
+The active theme is resolved server-side from ``st.context.theme.type``
+(dark is the default when unknown) so custom HTML/CSS components and
+Plotly charts stay in sync with Streamlit's own native light/dark toggle —
+see ``current_theme_mode()`` and ``palette()``.
 """
 
 from __future__ import annotations
 
-import math
-from textwrap import dedent
-from typing import Any
+from typing import Any, Literal
 
 import streamlit as st
 
-# ---------------------------------------------------------------------------
-# Google Fonts URL (interpolated into CSS to keep source lines short)
-# ---------------------------------------------------------------------------
+ThemeMode = Literal["light", "dark"]
 
-_GF = (
+_GOOGLE_FONTS_URL = (
     "https://fonts.googleapis.com/css2"
-    "?family=Plus+Jakarta+Sans:wght@300;400;500;600;700"
+    "?family=Inter:wght@400;500;600;700"
+    "&family=Fraunces:opsz,wght@9..144,500;9..144,560;9..144,600"
     "&display=swap"
 )
 
 # ---------------------------------------------------------------------------
-# Inline SVG logo
+# Palette
 # ---------------------------------------------------------------------------
 
+_PALETTE: dict[ThemeMode, dict[str, str]] = {
+    "dark": {
+        "bg": "#0B0F0D",
+        "surface": "#141916",
+        "surface_raised": "#1B211D",
+        "border": "#262E29",
+        "ink": "#EDEEEA",
+        "ink_muted": "#8B948D",
+        "gold": "#C9A24B",
+        "gold_tint": "rgba(201,162,75,0.16)",
+        "teal": "#3E9678",
+        "stable": "#4CAF7D",
+        "stable_tint": "rgba(76,175,125,0.18)",
+        "watch": "#D4923D",
+        "watch_tint": "rgba(212,146,61,0.18)",
+        "vulnerable": "#CB6E3F",
+        "vulnerable_tint": "rgba(203,110,63,0.18)",
+        "critical": "#C24B42",
+        "critical_tint": "rgba(194,75,66,0.18)",
+        "on_accent": "#14140F",
+    },
+    "light": {
+        "bg": "#F6F3EC",
+        "surface": "#FFFFFF",
+        "surface_raised": "#FBF9F4",
+        "border": "#E1DBCB",
+        "ink": "#171B1D",
+        "ink_muted": "#5C6560",
+        "gold": "#8A6D2F",
+        "gold_tint": "rgba(138,109,47,0.12)",
+        "teal": "#0E5C4A",
+        "stable": "#2F7D52",
+        "stable_tint": "rgba(47,125,82,0.12)",
+        "watch": "#A8752B",
+        "watch_tint": "rgba(168,117,43,0.12)",
+        "vulnerable": "#A0552B",
+        "vulnerable_tint": "rgba(160,85,43,0.12)",
+        "critical": "#8C3230",
+        "critical_tint": "rgba(140,50,48,0.12)",
+        "on_accent": "#FFFFFF",
+    },
+}
 
-def logo_svg(w: int = 40, h: int = 40) -> str:
-    """Return the MoneyBuffer UK shield/wallet/coin SVG logo as HTML."""
-    return (
-        f'<svg width="{w}" height="{h}" viewBox="0 0 40 40" fill="none"'
-        ' xmlns="http://www.w3.org/2000/svg">'
-        '<circle cx="20" cy="20" r="17.5" fill="none" stroke="#F5A623"'
-        ' stroke-width="3" stroke-linecap="round"'
-        ' stroke-dasharray="82 28" stroke-dashoffset="19"/>'
-        '<circle cx="20" cy="20" r="17.5" fill="none" stroke="#00C896"'
-        ' stroke-width="3" stroke-linecap="round"'
-        ' stroke-dasharray="36 74" stroke-dashoffset="-63"/>'
-        '<path d="M20 7L30.5 11V19.5C30.5 27 20 32.5 20 32.5'
-        'C20 32.5 9.5 27 9.5 19.5V11Z" fill="#0A3050"/>'
-        '<path d="M20 32.5C20 32.5 9.5 27 9.5 19.5'
-        'V25.5C9.5 29 14 32 20 32.5Z" fill="#004E38" opacity="0.55"/>'
-        '<rect x="11.5" y="20.5" width="11.5" height="8"'
-        ' rx="1.5" fill="#00A87A"/>'
-        '<rect x="11.5" y="19" width="11.5" height="3"'
-        ' rx="1" fill="#00C896"/>'
-        '<rect x="19.5" y="21.5" width="3.5" height="5"'
-        ' rx="0.7" fill="#0A3050" opacity="0.65"/>'
-        '<rect x="25" y="24.5" width="2" height="4"'
-        ' rx="0.4" fill="#7ED8C4"/>'
-        '<rect x="28" y="22" width="2" height="6.5"'
-        ' rx="0.4" fill="#00C896"/>'
-        '<circle cx="17.5" cy="19.5" r="5.5" fill="#F5A623"/>'
-        '<circle cx="17.5" cy="19.5" r="4" fill="#F7B83A" opacity="0.4"/>'
-        '<text x="17.5" y="22.6" font-size="6.5" font-weight="bold"'
-        ' fill="#5A3200" text-anchor="middle"'
-        ' font-family="Georgia,serif">£</text>'
-        "</svg>"
+_BAND_KEY: dict[str, str] = {
+    "Stable": "stable",
+    "Watch": "watch",
+    "Vulnerable": "vulnerable",
+    "Critical": "critical",
+}
+_SCAM_BAND_KEY: dict[str, str] = {
+    "Low": "stable",
+    "Medium": "watch",
+    "High": "vulnerable",
+    "Severe": "critical",
+}
+
+
+_THEME_STATE_KEY = "mb_theme_mode"
+
+
+def current_theme_mode() -> ThemeMode:
+    """Return the active theme, dark by default.
+
+    Deliberately independent of ``st.context.theme.type`` / the browser's
+    ``prefers-color-scheme``: Streamlit's own theme resolution follows the
+    browser's OS-level preference even when ``config.toml`` sets a dark
+    base theme, which would silently override this product's chosen
+    dark-by-default identity for any visitor on a light-mode system. The
+    toggle in ``theme_toggle_control()`` is the only thing that changes it.
+    """
+    return st.session_state.get(_THEME_STATE_KEY, "dark")
+
+
+def theme_toggle_control() -> None:
+    """Render the Dark/Light toggle that drives ``current_theme_mode()``.
+
+    Bound directly to ``_THEME_STATE_KEY`` via ``key=`` (rather than a
+    separate widget key manually copied across), the standard Streamlit
+    pattern for persistent widget state — avoids a rerun-timing bug where
+    a copied value lags one rerun behind the widget's own state.
+    """
+    st.session_state.setdefault(_THEME_STATE_KEY, "dark")
+    st.segmented_control(
+        "Theme",
+        options=["dark", "light"],
+        format_func=str.capitalize,
+        label_visibility="collapsed",
+        key=_THEME_STATE_KEY,
     )
+
+
+def palette() -> dict[str, str]:
+    """Return the resolved colour-token dict for the current theme."""
+    return _PALETTE[current_theme_mode()]
+
+
+def band_color(band: str, p: dict[str, str] | None = None) -> str:
+    """Return the resolved colour for a resilience risk band."""
+    p = p or palette()
+    return p[_BAND_KEY.get(band, "watch")]
+
+
+def scam_band_color(band: str, p: dict[str, str] | None = None) -> str:
+    """Return the resolved colour for a scam-risk band."""
+    p = p or palette()
+    return p[_SCAM_BAND_KEY.get(band, "watch")]
 
 
 # ---------------------------------------------------------------------------
 # Brand CSS
 # ---------------------------------------------------------------------------
 
-_CSS = f"""
+
+def _css(p: dict[str, str]) -> str:
+    return f"""
 <style>
-@import url('{_GF}');
+@import url('{_GOOGLE_FONTS_URL}');
 
-/* ── Design tokens ──────────────────────────────────────────────────────── */
 :root {{
-  --mb-navy:        #0D2218;
-  --mb-navy-mid:    #163320;
-  --mb-navy-light:  #1F4A2E;
-  --mb-teal:        #00A87A;
-  --mb-teal-bright: #00C896;
-  --mb-teal-pale:   #E0F5EE;
-  --mb-gold:        #F5A623;
-  --mb-gold-pale:   #FEF3DC;
-  --mb-bg:          #F4F7F5;
-  --mb-surface:     #FFFFFF;
-  --mb-border:      #DDE8E3;
-  --mb-text:        #1A2E25;
-  --mb-text-mid:    #3D5A4E;
-  --mb-text-muted:  #6B8A7F;
-  --mb-success-bg:  #E0F5EE;
-  --mb-success-txt: #0A6B4A;
-  --mb-warn-bg:     #FFF3DC;
-  --mb-warn-txt:    #8A5E00;
-  --mb-danger-bg:   #FDECEA;
-  --mb-danger-txt:  #9B2220;
-  --mb-info-bg:     #E8F2FD;
-  --mb-info-txt:    #1D5FAE;
-  --mb-radius:      14px;
-  --mb-shadow:      0 1px 3px rgba(0,0,0,0.06);
+  --mb-bg: {p["bg"]};
+  --mb-surface: {p["surface"]};
+  --mb-surface-raised: {p["surface_raised"]};
+  --mb-border: {p["border"]};
+  --mb-ink: {p["ink"]};
+  --mb-ink-muted: {p["ink_muted"]};
+  --mb-gold: {p["gold"]};
+  --mb-gold-tint: {p["gold_tint"]};
+  --mb-teal: {p["teal"]};
+  --mb-stable: {p["stable"]};
+  --mb-stable-tint: {p["stable_tint"]};
+  --mb-watch: {p["watch"]};
+  --mb-watch-tint: {p["watch_tint"]};
+  --mb-vulnerable: {p["vulnerable"]};
+  --mb-vulnerable-tint: {p["vulnerable_tint"]};
+  --mb-critical: {p["critical"]};
+  --mb-critical-tint: {p["critical_tint"]};
+  --mb-on-accent: {p["on_accent"]};
+  --mb-radius: 12px;
 }}
 
-/* ── Global ─────────────────────────────────────────────────────────────── */
-html {{ scroll-behavior: smooth !important; }}
-.stApp {{
-    background: var(--mb-bg) !important;
-}}
-.block-container {{
-    padding-top: 1.25rem !important;
-    padding-left: 2rem !important;
-    padding-right: 2rem !important;
-    max-width: 1340px !important;
-}}
+* {{ box-sizing: border-box; }}
+
 html, body, [class*="css"] {{
-    font-family: 'Plus Jakarta Sans', Inter, 'Segoe UI',
-        system-ui, -apple-system, sans-serif !important;
-    color: var(--mb-text);
+    font-family: 'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif !important;
+    color: var(--mb-ink);
     -webkit-font-smoothing: antialiased;
 }}
-
-/* ── Hide sidebar entirely ──────────────────────────────────────────────── */
-[data-testid="stSidebar"] {{ display: none !important; }}
-[data-testid="collapsedControl"],
-[data-testid="stSidebarCollapsedControl"] {{
-    display: none !important;
+.stApp {{ background: var(--mb-bg) !important; }}
+.block-container {{
+    padding-top: 1.5rem !important;
+    padding-left: 3rem !important;
+    padding-right: 3rem !important;
+    max-width: 1240px !important;
 }}
+h1, h2, h3 {{ font-family: 'Fraunces', Georgia, serif !important; }}
 a {{ color: var(--mb-teal) !important; }}
-hr {{
-    border-color: var(--mb-border) !important;
-    margin: 1.25rem 0 !important;
+hr {{ border-color: var(--mb-border) !important; margin: 1.25rem 0 !important; }}
+
+.mb-numeric {{
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: 'tnum' 1, 'lnum' 1;
 }}
 
-/* ── Scrollbar (Webkit) ─────────────────────────────────────────────────── */
-::-webkit-scrollbar {{ width: 6px; height: 6px; }}
-::-webkit-scrollbar-track {{ background: var(--mb-bg); }}
-::-webkit-scrollbar-thumb {{
-    background: #C4D4CE;
-    border-radius: 10px;
+/* ── Sidebar rail ───────────────────────────────────────────────────────── */
+[data-testid="stSidebar"] {{
+    background: var(--mb-surface-raised) !important;
+    border-right: 1px solid var(--mb-border) !important;
 }}
-::-webkit-scrollbar-thumb:hover {{ background: #A8BEB6; }}
-
-/* ── Sidebar — dark navy ────────────────────────────────────────────────── */
-[data-testid="stSidebar"] > div:first-child {{
-    background-color: var(--mb-navy) !important;
-    border-right: none !important;
-}}
-[data-testid="stSidebar"] label {{
-    color: rgba(255,255,255,0.65) !important;
-}}
+[data-testid="stSidebar"] label,
 [data-testid="stSidebar"] p,
-[data-testid="stSidebar"] small,
 [data-testid="stSidebar"] span {{
-    color: rgba(255,255,255,0.65);
+    color: var(--mb-ink-muted) !important;
 }}
 [data-testid="stSidebar"] .stSelectbox > div > div {{
-    background: rgba(255,255,255,0.07) !important;
-    border: 1px solid rgba(255,255,255,0.18) !important;
-    color: #fff !important;
-    border-radius: 10px !important;
-}}
-[data-testid="stSidebar"] .stSelectbox svg {{
-    fill: rgba(255,255,255,0.5) !important;
-}}
-[data-testid="stSidebar"] .stNumberInput input {{
-    background: rgba(255,255,255,0.07) !important;
-    border: 1px solid rgba(255,255,255,0.18) !important;
-    color: #fff !important;
+    background: var(--mb-surface) !important;
+    border: 1px solid var(--mb-border) !important;
+    color: var(--mb-ink) !important;
     border-radius: 8px !important;
 }}
-[data-testid="stSidebar"] .stCheckbox span {{
-    color: rgba(255,255,255,0.65) !important;
-}}
-[data-testid="stSidebar"] .stCheckbox > label:hover span {{
-    color: #fff !important;
-}}
 
-/* ── Metric cards ───────────────────────────────────────────────────────── */
-[data-testid="metric-container"] {{
-    background: var(--mb-surface);
-    border: 1px solid var(--mb-border);
-    border-radius: var(--mb-radius);
-    padding: 16px 18px 14px;
-    position: relative;
-    overflow: hidden;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.05),
-                0 0 0 0 transparent;
-    transition: box-shadow .18s ease;
+/* ── Native navigation menu (st.navigation, position="sidebar") ──────────── */
+[data-testid="stSidebarNav"] a,
+[data-testid="stSidebarNavLink"] {{
+    border-radius: 0 8px 8px 0 !important;
+    font-size: 13.5px !important;
+    font-weight: 500 !important;
 }}
-[data-testid="metric-container"]:hover {{
-    box-shadow: 0 4px 12px rgba(0,0,0,0.08) !important;
+[data-testid="stSidebarNav"] [aria-current="page"],
+[data-testid="stSidebarNavLink"][aria-current="page"] {{
+    border-left: 2px solid var(--mb-gold) !important;
+    background: var(--mb-gold-tint) !important;
+    color: var(--mb-ink) !important;
+    font-weight: 600 !important;
 }}
-[data-testid="metric-container"]::before {{
-    content: '';
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 3px;
-    background: var(--mb-teal);
-    border-radius: var(--mb-radius) var(--mb-radius) 0 0;
-}}
-[data-testid="stMetricLabel"] > div {{
-    font-size: 10px !important;
-    color: var(--mb-text-muted) !important;
-    text-transform: uppercase;
-    letter-spacing: .08em;
-    font-weight: 700;
-    margin-bottom: 4px !important;
-}}
-[data-testid="stMetricValue"] > div {{
-    font-size: 1.55rem !important;
-    font-weight: 700 !important;
-    color: var(--mb-navy) !important;
-    letter-spacing: -0.025em;
-}}
-[data-testid="stMetricDelta"] > div {{
-    font-size: 0.82rem !important;
-}}
-
-/* ── Tab styles: handled via JS injection in _inject_tab_override() ──────── */
-/* This approach writes a <style> node directly into the parent document      */
-/* after React/Baseweb renders, so it wins the cascade without specificity    */
-/* battles. See _TAB_CSS and _inject_tab_override() below inject_brand_css(). */
 
 /* ── Buttons ────────────────────────────────────────────────────────────── */
 .stButton > button[kind="primary"] {{
-    background: var(--mb-teal) !important;
+    background: var(--mb-gold) !important;
     border: none !important;
-    color: #fff !important;
+    color: var(--mb-on-accent) !important;
     font-weight: 600 !important;
-    border-radius: 10px !important;
+    border-radius: 8px !important;
     padding: 10px 22px !important;
     font-size: 13px !important;
-    transition: opacity .18s ease, transform .18s ease !important;
+    box-shadow: none !important;
+    transition: opacity .08s ease !important;
 }}
-.stButton > button[kind="primary"]:hover {{
-    opacity: 0.87 !important;
-    transform: translateY(-1px) !important;
-}}
-.stButton > button[kind="primary"]:active {{
-    transform: translateY(0) !important;
-}}
+.stButton > button[kind="primary"]:hover {{ opacity: 0.88 !important; }}
 .stDownloadButton > button {{
     border: 1px solid var(--mb-border) !important;
-    border-radius: 10px !important;
-    color: var(--mb-text-mid) !important;
+    border-radius: 8px !important;
+    color: var(--mb-ink-muted) !important;
     background: var(--mb-surface) !important;
     font-weight: 500 !important;
+    box-shadow: none !important;
 }}
 .stDownloadButton > button:hover {{
-    border-color: var(--mb-teal) !important;
-    color: var(--mb-teal) !important;
+    border-color: var(--mb-gold) !important;
+    color: var(--mb-gold) !important;
 }}
 
 /* ── Inputs ─────────────────────────────────────────────────────────────── */
-.stTextArea textarea {{
+.stTextArea textarea, .stNumberInput input {{
     border: 1px solid var(--mb-border) !important;
-    border-radius: 10px !important;
-    font-family: inherit !important;
-    color: var(--mb-text) !important;
+    border-radius: 8px !important;
+    color: var(--mb-ink) !important;
     background: var(--mb-surface) !important;
 }}
-.stTextArea textarea:focus {{
-    border-color: var(--mb-teal) !important;
-    box-shadow: 0 0 0 3px rgba(0,168,122,0.12) !important;
+.stTextArea textarea:focus, .stNumberInput input:focus {{
+    border-color: var(--mb-gold) !important;
+    box-shadow: 0 0 0 3px var(--mb-gold-tint) !important;
 }}
 .stSelectbox > div > div {{
     border: 1px solid var(--mb-border) !important;
-    border-radius: 10px !important;
-    background: var(--mb-surface) !important;
-}}
-.stSelectbox > div > div:focus-within {{
-    border-color: var(--mb-teal) !important;
-    box-shadow: 0 0 0 3px rgba(0,168,122,0.12) !important;
-}}
-.stNumberInput > div > div > input {{
     border-radius: 8px !important;
+    background: var(--mb-surface) !important;
 }}
 
 /* ── Expander ───────────────────────────────────────────────────────────── */
-.streamlit-expanderHeader {{
-    background: var(--mb-surface) !important;
+[data-testid="stExpander"] > details {{
     border: 1px solid var(--mb-border) !important;
-    border-radius: 10px !important;
+    border-radius: var(--mb-radius) !important;
+    background: var(--mb-surface) !important;
+    overflow: hidden !important;
+    box-shadow: none !important;
+}}
+[data-testid="stExpander"] summary {{
     font-weight: 500 !important;
-    font-size: 13px !important;
-    color: var(--mb-text) !important;
-}}
-.streamlit-expanderHeader:hover {{
-    background: var(--mb-bg) !important;
+    font-size: 13.5px !important;
 }}
 
-/* ── Alerts ─────────────────────────────────────────────────────────────── */
-.stAlert {{
-    border-radius: 10px !important;
-    font-size: 13px !important;
+/* ── Metric ─────────────────────────────────────────────────────────────── */
+[data-testid="stMetricValue"] {{
+    font-family: 'Inter', sans-serif !important;
+    font-variant-numeric: tabular-nums;
 }}
 
-/* ── Caption / small text ───────────────────────────────────────────────── */
-.stCaption, [data-testid="stCaptionContainer"] {{
-    font-size: 11.5px !important;
-    color: var(--mb-text-muted) !important;
-}}
-
-/* ── Radio buttons ──────────────────────────────────────────────────────── */
-.stRadio label span {{ font-size: 13px; }}
-
-/* ── Plotly chart card wrapper ──────────────────────────────────────────── */
+/* ── Plotly chart wrapper ───────────────────────────────────────────────── */
 [data-testid="stPlotlyChart"] {{
     background: var(--mb-surface) !important;
     border: 1px solid var(--mb-border) !important;
-    border-radius: 14px !important;
+    border-radius: var(--mb-radius) !important;
     padding: 8px 4px 4px !important;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.05) !important;
+    box-shadow: none !important;
 }}
 
-/* ── Native alert refinements ───────────────────────────────────────────── */
-.stAlert > div, [data-testid="stNotification"] {{
-    border-radius: 10px !important;
-    font-size: 13px !important;
+/* ── Alerts ─────────────────────────────────────────────────────────────── */
+.stAlert {{ border-radius: 8px !important; font-size: 13px !important; }}
+
+/* ── Cards (custom HTML components below) ────────────────────────────────── */
+.mb-card {{
+    background: var(--mb-surface);
+    border: 1px solid var(--mb-border);
+    border-radius: var(--mb-radius);
+    box-shadow: none;
 }}
 
-/* ── Expander refinements ───────────────────────────────────────────────── */
-[data-testid="stExpander"] > details {{
-    border: 1px solid var(--mb-border) !important;
-    border-radius: 12px !important;
-    overflow: hidden !important;
-}}
-[data-testid="stExpander"] > details > summary {{
-    padding: 12px 16px !important;
-    font-weight: 500 !important;
-    font-size: 13px !important;
-    background: var(--mb-surface) !important;
-}}
-[data-testid="stExpander"] > details > summary:hover {{
-    background: var(--mb-bg) !important;
-}}
-[data-testid="stExpander"] > details[open] > summary {{
-    border-bottom: 1px solid var(--mb-border) !important;
-}}
-[data-testid="stExpander"] > details > div {{
-    padding: 14px 16px !important;
-}}
-
-/* ── Sticky section nav bar ─────────────────────────────────────────────── */
-.mb-nav-wrap {{
-    position: sticky;
-    top: 0;
-    z-index: 998;
-    background: var(--mb-bg);
-    padding: 8px 0 10px;
-    margin-bottom: 1rem;
-    border-bottom: 1px solid var(--mb-border);
-    box-shadow: 0 2px 8px rgba(0,0,0,0.04);
-}}
-.mb-nav-bar {{
-    display: flex;
-    gap: 3px;
-    background: #E8EFEC;
-    padding: 5px 6px;
-    border-radius: 14px;
-    border: 1px solid #D4E2DC;
-    box-shadow: inset 0 1px 3px rgba(0,0,0,0.07);
-    width: fit-content;
-}}
-.mb-nav-bar a {{
-    height: 40px;
-    padding: 0 20px;
-    border-radius: 10px;
-    font-size: 13.5px;
-    font-weight: 500;
-    color: #6B8A7F !important;
-    background: transparent;
-    text-decoration: none !important;
-    display: flex;
-    align-items: center;
-    white-space: nowrap;
-    transition: background .18s ease, color .18s ease;
-    border: none;
-}}
-.mb-nav-bar a:hover {{
-    color: #1A2E25 !important;
-    background: rgba(255,255,255,0.72) !important;
-    text-decoration: none !important;
-}}
-
-/* ── Between-section divider ────────────────────────────────────────────── */
-.mb-section-sep {{
-    border: none;
-    border-top: 2px solid #DDE8E3;
-    margin: 3rem 0 2rem;
-}}
-
-/* ── Control card (household selector) ─────────────────────────────────── */
-[data-testid="stSelectbox"] > label,
-[data-testid="stCheckbox"] > label {{
-    font-size: 12px !important;
-    font-weight: 600 !important;
-    color: var(--mb-text-muted) !important;
-    text-transform: uppercase;
-    letter-spacing: .07em;
-}}
-
-/* ── Mobile / responsive ─────────────────────────────────────────────────── */
+/* ── Mobile / responsive ──────────────────────────────────────────────────── */
 @media (max-width: 768px) {{
-  /* Reduce side padding on small screens */
   .block-container {{
-    padding-left: 0.6rem !important;
-    padding-right: 0.6rem !important;
-    padding-top: 0.75rem !important;
+    padding-left: 1rem !important;
+    padding-right: 1rem !important;
+    padding-top: 0.9rem !important;
   }}
-
-  /* Nav bar: scroll horizontally — hide scrollbar for cleanliness */
-  .mb-nav-wrap {{
-    overflow-x: auto !important;
-    -webkit-overflow-scrolling: touch !important;
-    padding-bottom: 6px !important;
-    scrollbar-width: none !important;
-  }}
-  .mb-nav-wrap::-webkit-scrollbar {{ display: none !important; }}
-  .mb-nav-bar {{
-    min-width: max-content !important;
-  }}
-  .mb-nav-bar a {{
-    padding: 0 14px !important;
-    font-size: 12.5px !important;
-    height: 36px !important;
-  }}
-
-  /* Hero gauge card: gauge centred on top, KPI grid below */
+  [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap !important; }}
+  [data-testid="stColumn"] {{ min-width: 0 !important; flex-shrink: 1 !important; }}
   .mb-hero-card {{
     grid-template-columns: 1fr !important;
-    gap: 16px 0 !important;
-    padding: 18px 16px !important;
+    justify-items: center;
+    text-align: center;
   }}
-  /* The thin vertical divider becomes a horizontal rule */
-  .mb-hero-divider {{
-    height: 1px !important;
-    width: 100% !important;
-    min-height: 0 !important;
-    align-self: auto !important;
-  }}
-
-  /* Comparison cards: stack before/after vertically */
-  .mb-comparison-grid {{
-    grid-template-columns: 1fr !important;
-  }}
-
-  /* Scam card: allow inner blocks to stack */
-  .mb-scam-card {{
-    gap: 14px !important;
-  }}
-  .mb-scam-divider {{
-    display: none !important;
-  }}
-
-  /* Section header: tighten spacing */
-  .mb-section-sep {{
-    margin: 2rem 0 1.25rem !important;
-  }}
-
-  /* Streamlit horizontal blocks: allow wrapping so wide layouts reflow */
-  [data-testid="stHorizontalBlock"] {{
-    flex-wrap: wrap !important;
-  }}
-  /* Individual columns: allow shrinking below their natural min-width */
-  [data-testid="stColumn"] {{
-    min-width: 0 !important;
-    flex-shrink: 1 !important;
-  }}
+  .mb-kpi-grid {{ grid-template-columns: repeat(2, 1fr) !important; }}
+  .mb-comparison-grid {{ grid-template-columns: 1fr !important; }}
 }}
 
-@media (max-width: 480px) {{
-  /* Extra-small phones (iPhone SE etc.) */
-  .mb-nav-bar a {{
-    padding: 0 11px !important;
-    font-size: 12px !important;
-  }}
-  .mb-hero-card {{
-    border-radius: 14px !important;
-    padding: 16px 12px !important;
-  }}
-}}
-
-/* ── Streamlit footer ───────────────────────────────────────────────────── */
+/* ── Chrome removal (toolbarMode=minimal in config.toml handles most) ────── */
 footer {{ display: none !important; }}
 #MainMenu {{ visibility: hidden; }}
 </style>
@@ -485,630 +332,111 @@ footer {{ display: none !important; }}
 
 
 def inject_brand_css() -> None:
-    """Inject MoneyBuffer UK brand CSS into the Streamlit page."""
-    st.markdown(_CSS, unsafe_allow_html=True)
-    _inject_tab_override()
+    """Inject the MoneyBuffer UK brand CSS for the current theme."""
+    st.markdown(_css(palette()), unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
-# Tab override via JS — bypasses Baseweb CSS-in-JS specificity entirely
-# ---------------------------------------------------------------------------
-
-_TAB_CSS = """
-.stTabs [data-baseweb="tab-list"],
-div[data-testid="stTabs"] [data-baseweb="tab-list"],
-div.stTabs div[data-baseweb="tab-list"] {
-  background: #E8EFEC !important;
-  padding: 5px 6px !important;
-  border-radius: 14px !important;
-  border: 1px solid #D4E2DC !important;
-  gap: 3px !important;
-  box-shadow: inset 0 1px 3px rgba(0,0,0,0.07) !important;
-  overflow: visible !important;
-  flex-wrap: nowrap !important;
-}
-.stTabs [data-baseweb="tab"],
-.stTabs button[role="tab"],
-div[data-testid="stTabs"] button[role="tab"] {
-  height: 42px !important;
-  padding: 0 20px !important;
-  font-size: 13.5px !important;
-  font-weight: 500 !important;
-  letter-spacing: -0.01em !important;
-  color: #6B8A7F !important;
-  background: transparent !important;
-  border: none !important;
-  border-radius: 10px !important;
-  transition: all .2s ease !important;
-  white-space: nowrap !important;
-  outline: none !important;
-}
-.stTabs [data-baseweb="tab"]:hover,
-.stTabs button[role="tab"]:hover,
-div[data-testid="stTabs"] button[role="tab"]:hover {
-  color: #1A2E25 !important;
-  background: rgba(255,255,255,0.7) !important;
-}
-.stTabs [data-baseweb="tab"][aria-selected="true"],
-.stTabs button[role="tab"][aria-selected="true"],
-div[data-testid="stTabs"] button[role="tab"][aria-selected="true"],
-.stTabs [aria-selected="true"] {
-  background: #0D2218 !important;
-  color: #ffffff !important;
-  font-weight: 600 !important;
-  border-radius: 10px !important;
-  border: none !important;
-  border-bottom: none !important;
-  box-shadow: 0 2px 8px rgba(13,34,24,0.25), 0 1px 2px rgba(13,34,24,0.15) !important;
-}
-.stTabs [data-baseweb="tab-highlight"],
-div[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-  opacity: 0 !important;
-}
-.stTabs [data-baseweb="tab-border"],
-div[data-testid="stTabs"] [data-baseweb="tab-border"] {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-  opacity: 0 !important;
-}
-.stTabs [data-baseweb="tab-panel"],
-div[data-testid="stTabs"] [data-baseweb="tab-panel"] {
-  padding-top: 1.75rem !important;
-  background: transparent !important;
-}
-@media (max-width: 760px) {
-  .stTabs [data-baseweb="tab-list"],
-  div[data-testid="stTabs"] [data-baseweb="tab-list"],
-  div.stTabs div[data-baseweb="tab-list"] {
-    flex-wrap: wrap !important;
-    gap: 5px !important;
-  }
-  .stTabs [data-baseweb="tab"],
-  .stTabs button[role="tab"],
-  div[data-testid="stTabs"] button[role="tab"] {
-    flex: 1 1 calc(50% - 6px) !important;
-    min-width: 0 !important;
-    padding: 0 8px !important;
-    justify-content: center !important;
-  }
-  .stTabs [data-baseweb="tab"] p,
-  .stTabs button[role="tab"] p,
-  div[data-testid="stTabs"] button[role="tab"] p {
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-  }
-}
-"""
-
-
-def _inject_tab_override() -> None:
-    """Inject tab pill CSS without adding a visible iframe component."""
-    st.markdown(f"<style>{_TAB_CSS}</style>", unsafe_allow_html=True)
-
-
-# ---------------------------------------------------------------------------
-# Page-level components
+# Logo mark
 # ---------------------------------------------------------------------------
 
 
-def brand_header(version: str) -> None:
-    """Render the premium dark-gradient page header."""
-    _dot = (
-        "position:absolute;inset:0;"
-        "background-image:radial-gradient("
-        "circle,rgba(0,168,122,0.055) 1px,transparent 1px);"
-        "background-size:24px 24px;pointer-events:none"
-    )
-    _glow = (
-        "position:absolute;top:-60px;right:60px;"
-        "width:220px;height:220px;"
-        "background:radial-gradient("
-        "circle,rgba(0,200,150,0.10) 0%,transparent 70%);"
-        "pointer-events:none"
-    )
-    st.markdown(
-        f"""
-        <div style="background:linear-gradient(
-            135deg,#0D2218 0%,#0F3526 60%,#163D2C 100%);
-          border-radius:18px;padding:22px 28px;margin-bottom:1.25rem;
-          display:flex;align-items:center;gap:18px;flex-wrap:wrap;
-          box-shadow:0 4px 24px rgba(13,34,24,0.18);
-          border:1px solid rgba(0,168,122,0.18);
-          position:relative;overflow:hidden">
-          <div style="{_dot}"></div>
-          <div style="{_glow}"></div>
-          <div style="position:relative;flex-shrink:0">{logo_svg(54, 54)}</div>
-          <div style="flex:1;position:relative;min-width:200px">
-            <div style="display:flex;align-items:center;gap:9px;
-              flex-wrap:wrap;margin-bottom:5px">
-              <span style="font-size:21px;font-weight:700;color:#fff;
-                letter-spacing:-0.03em;line-height:1">MoneyBuffer UK</span>
-              <span style="font-size:10px;font-weight:700;
-                background:rgba(0,168,122,0.22);color:#00C896;
-                padding:2px 9px;border-radius:20px;letter-spacing:0.04em;
-                border:1px solid rgba(0,200,150,0.28)">v{version}</span>
-              <span style="font-size:10px;font-weight:600;
-                background:rgba(245,166,35,0.14);color:#F5A623;
-                padding:2px 9px;border-radius:20px;letter-spacing:0.04em;
-                border:1px solid rgba(245,166,35,0.22)">Educational</span>
-            </div>
-            <div style="font-size:12.5px;color:rgba(255,255,255,0.45)">
-              Household financial resilience &amp; scam-risk
-              checker&nbsp;·&nbsp;UK
-            </div>
-          </div>
-          <div style="display:flex;gap:8px;flex-shrink:0;position:relative">
-            <div style="background:rgba(255,255,255,0.06);
-              border:1px solid rgba(255,255,255,0.10);
-              border-radius:10px;padding:8px 14px;text-align:center">
-              <div style="font-size:20px;font-weight:700;color:#fff;
-                line-height:1">5+</div>
-              <div style="font-size:9px;color:rgba(255,255,255,0.38);
-                text-transform:uppercase;letter-spacing:0.07em;
-                margin-top:2px">Scenarios</div>
-            </div>
-            <div style="background:rgba(255,255,255,0.06);
-              border:1px solid rgba(255,255,255,0.10);
-              border-radius:10px;padding:8px 14px;text-align:center">
-              <div style="font-size:20px;font-weight:700;color:#00C896;
-                line-height:1">8+</div>
-              <div style="font-size:9px;color:rgba(255,255,255,0.38);
-                text-transform:uppercase;letter-spacing:0.07em;
-                margin-top:2px">Scam rules</div>
-            </div>
-          </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def sidebar_brand(version: str) -> None:
-    """Render the sidebar brand block (logo + title + version)."""
-    st.sidebar.markdown(
-        dedent(
-            f"""
-        <div style="padding:20px 16px 16px;
-          border-bottom:1px solid rgba(255,255,255,0.09)">
-          <div style="display:flex;align-items:center;
-            gap:10px;margin-bottom:4px">
-            {logo_svg(38, 38)}
-            <div>
-              <div style="font-size:15px;font-weight:700;color:#fff;
-                letter-spacing:-0.01em">MoneyBuffer UK</div>
-              <div style="display:inline-block;font-size:10px;
-                font-weight:700;background:#00A87A;color:#fff;
-                padding:2px 8px;border-radius:20px;
-                letter-spacing:0.04em;margin-top:3px">v{version}</div>
-            </div>
-          </div>
-          <div style="font-size:11.5px;color:rgba(255,255,255,0.35);
-            margin-top:5px">
-            Educational MVP &nbsp;·&nbsp; Not financial advice
-          </div>
-        </div>
-        """
-        ),
-        unsafe_allow_html=True,
-    )
-
-
-def sidebar_disclaimer(text: str) -> None:
-    """Render the disclaimer card in the sidebar."""
-    st.sidebar.markdown(
-        dedent(
-            f"""
-        <div style="margin:14px;background:rgba(255,255,255,0.05);
-          border:1px solid rgba(255,255,255,0.09);border-radius:10px;
-          padding:11px 13px;font-size:11.5px;
-          color:rgba(255,255,255,0.45);line-height:1.55">
-          <strong style="color:rgba(255,255,255,0.65)">
-            Educational prototype only.
-          </strong>
-          {text}
-        </div>
-        """
-        ),
-        unsafe_allow_html=True,
-    )
-
-
-def sidebar_section_label(label: str) -> None:
-    """Render a small section label in the sidebar."""
-    st.sidebar.markdown(
-        f'<div style="font-size:10px;font-weight:700;letter-spacing:0.1em;'
-        f"color:rgba(255,255,255,0.3);text-transform:uppercase;"
-        f'padding:18px 16px 9px">{label}</div>',
-        unsafe_allow_html=True,
-    )
-
-
-def section_header(icon: str, title: str, subtitle: str = "") -> None:
-    """Render a section heading with a teal icon badge and optional subtitle."""
-    sub_html = (
-        f'<div style="font-size:12.5px;color:#6B8A7F;margin-top:2px">{subtitle}</div>'
-        if subtitle
-        else ""
-    )
-    st.markdown(
-        '<div style="margin:1.75rem 0 1rem;padding-bottom:12px;'
-        'border-bottom:1px solid #DDE8E3">'
-        '<div style="display:flex;align-items:flex-start;gap:10px">'
-        '<div style="width:30px;height:30px;background:#E0F5EE;'
-        "border-radius:8px;display:flex;align-items:center;"
-        "justify-content:center;font-size:14px;flex-shrink:0;"
-        'margin-top:1px">'
-        f"{icon}</div>"
-        "<div>"
-        '<div style="font-size:15.5px;font-weight:700;color:#0D2218;'
-        f'letter-spacing:-0.015em;line-height:1.3;padding-top:3px">'
-        f"{title}</div>"
-        f"{sub_html}"
-        "</div></div></div>",
-        unsafe_allow_html=True,
-    )
-
-
-def page_footer(version: str) -> None:
-    """Render the page footer."""
-    st.markdown(
-        dedent(
-            f"""
-        <div style="margin-top:3rem;padding:1.25rem 0;
-          border-top:1px solid #DDE8E3;font-size:11.5px;
-          color:#6B8A7F;text-align:center;line-height:1.6">
-          MoneyBuffer UK &nbsp;·&nbsp; Educational prototype
-          &nbsp;·&nbsp; v{version} &nbsp;·&nbsp;
-          Not financial advice &nbsp;·&nbsp;
-          Not a guaranteed scam detector<br>
-          Outputs are illustrative only.
-          Always verify important information independently.
-        </div>
-        """
-        ),
-        unsafe_allow_html=True,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Risk & scam band config
-# ---------------------------------------------------------------------------
-
-_BAND_CFG: dict[str, tuple[str, str]] = {
-    "Stable": ("#E0F5EE", "#0A6B4A"),
-    "Watch": ("#FFF3DC", "#8A5E00"),
-    "Vulnerable": ("#FDECEA", "#9B2220"),
-    "Critical": ("#FDECEA", "#9B2220"),
-}
-
-_SCAM_BAND_CFG: dict[str, tuple[str, str]] = {
-    "Low": ("#E0F5EE", "#0A6B4A"),
-    "Medium": ("#FFF3DC", "#8A5E00"),
-    "High": ("#FDECEA", "#9B2220"),
-    "Severe": ("#FDECEA", "#9B2220"),
-}
-
-
-def risk_badge(band: str, prefix: str = "Risk band") -> None:
-    """Render a coloured risk-band pill badge."""
-    bg, fg = _BAND_CFG.get(band, ("#FFF3DC", "#8A5E00"))
-    st.markdown(
-        f'<div style="display:inline-flex;align-items:center;gap:7px;'
-        f"padding:6px 14px;border-radius:100px;font-size:12.5px;"
-        f'font-weight:600;background:{bg};color:{fg};margin:4px 0 16px">'
-        f'<span style="width:7px;height:7px;border-radius:50%;'
-        f'background:{fg};display:inline-block"></span>'
-        f"{prefix}: {band}</div>",
-        unsafe_allow_html=True,
-    )
-
-
-def scam_badge(band: str) -> None:
-    """Render a coloured scam-risk pill badge."""
-    bg, fg = _SCAM_BAND_CFG.get(band, ("#FFF3DC", "#8A5E00"))
-    st.markdown(
-        f'<div style="display:inline-flex;align-items:center;gap:7px;'
-        f"padding:6px 14px;border-radius:100px;font-size:12.5px;"
-        f'font-weight:600;background:{bg};color:{fg};margin:4px 0 16px">'
-        f'<span style="width:7px;height:7px;border-radius:50%;'
-        f'background:{fg};display:inline-block"></span>'
-        f"Scam-risk: {band}</div>",
-        unsafe_allow_html=True,
-    )
-
-
-def warning_banner(text: str) -> None:
-    """Render a full-width amber warning notice with left accent border."""
-    st.markdown(
-        '<div style="background:#FFFBF0;border:1px solid #FDE68A;'
-        "border-left:3px solid #D97706;border-radius:10px;"
-        "padding:11px 15px;font-size:13px;color:#7A4A00;"
-        "margin-bottom:16px;display:flex;gap:10px;"
-        'align-items:flex-start">'
-        '<span style="flex-shrink:0;font-size:16px;line-height:1.4">⚠️</span>'
-        f'<span style="line-height:1.6">{text}</span></div>',
-        unsafe_allow_html=True,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Score gauge (computed in Python, rendered as static SVG)
-# ---------------------------------------------------------------------------
-
-
-def _polar(cx: float, cy: float, r: float, deg: float) -> tuple[float, float]:
-    a = math.radians(deg)
-    return cx + r * math.cos(a), cy + r * math.sin(a)
-
-
-def _arc_d(cx: float, cy: float, r: float, start: float, sweep: float) -> str:
-    sx, sy = _polar(cx, cy, r, start)
-    ex, ey = _polar(cx, cy, r, start + sweep)
-    lg = 1 if sweep > 180 else 0
-    return f"M {sx:.2f} {sy:.2f} A {r:.0f} {r:.0f} 0 {lg} 1 {ex:.2f} {ey:.2f}"
-
-
-def gauge_html(score: float, band: str, narrative: str = "") -> str:
-    """
-    Return HTML for the semi-circular resilience gauge card.
-
-    Geometry: cx=85, cy=79, r=55, start=135°, sweep=270°.
-    SVG glow filter applied to the filled arc for a premium look.
-    """
-    cx, cy, r = 85.0, 79.0, 55.0
-    bg_d = _arc_d(cx, cy, r, 135.0, 270.0)
-    fill_sweep = max((score / 100.0) * 270.0, 0.5)
-    fill_d = _arc_d(cx, cy, r, 135.0, fill_sweep)
-
-    if score >= 70:
-        arc_color = "#00A87A"
-    elif score >= 50:
-        arc_color = "#F5A623"
-    else:
-        arc_color = "#C0392B"
-
-    bg_badge, fg_badge = _BAND_CFG.get(band, ("#FFF3DC", "#8A5E00"))
-
-    narrative_html = (
-        f'<div style="font-size:12.5px;color:#6B8A7F;'
-        f"line-height:1.6;margin-top:7px;max-width:420px"
-        f">{narrative}</div>"
-        if narrative
-        else ""
-    )
-
-    return f"""
-    <div style="background:#fff;border:1px solid #DDE8E3;
-      border-radius:16px;padding:22px 26px;margin-bottom:18px;
-      display:flex;align-items:center;gap:28px;flex-wrap:wrap;
-      box-shadow:0 2px 12px rgba(0,0,0,0.06)">
-      <div style="position:relative;flex-shrink:0;width:170px;height:138px">
-        <svg width="170" height="138" viewBox="0 0 170 138">
-          <defs>
-            <filter id="mbGaugeGlow"
-              x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="3.5" result="blur"/>
-              <feMerge>
-                <feMergeNode in="blur"/>
-                <feMergeNode in="SourceGraphic"/>
-              </feMerge>
-            </filter>
-          </defs>
-          <path d="{bg_d}" stroke="#EEF3F0" stroke-width="16"
-            fill="none" stroke-linecap="round"/>
-          <path d="{fill_d}" stroke="{arc_color}" stroke-width="16"
-            fill="none" stroke-linecap="round"
-            filter="url(#mbGaugeGlow)"/>
-        </svg>
-        <div style="position:absolute;inset:0;display:flex;
-          flex-direction:column;align-items:center;
-          justify-content:center;padding-top:6px">
-          <div style="font-size:38px;font-weight:800;color:#0D2218;
-            letter-spacing:-0.035em;line-height:1">{score:.0f}</div>
-          <div style="font-size:12px;color:{arc_color};font-weight:600;
-            margin-top:2px">/ 100</div>
-        </div>
-      </div>
-      <div style="flex:1;min-width:170px">
-        <div style="font-size:10.5px;font-weight:700;color:#6B8A7F;
-          text-transform:uppercase;letter-spacing:0.09em;
-          margin-bottom:5px">Financial Resilience Score</div>
-        <div style="font-size:22px;font-weight:700;color:#0D2218;
-          letter-spacing:-0.02em;line-height:1.2;margin-bottom:11px">
-          {band} household
-        </div>
-        <div style="display:inline-flex;align-items:center;gap:6px;
-          padding:5px 14px;border-radius:100px;font-size:12.5px;
-          font-weight:600;background:{bg_badge};color:{fg_badge}">
-          <span style="width:7px;height:7px;border-radius:50%;
-            background:{fg_badge};display:inline-block"></span>
-          Risk band: {band}
-        </div>
-        {narrative_html}
-      </div>
-    </div>"""
-
-
-# ---------------------------------------------------------------------------
-# Gauge hero card (Option D — two-column with 2×2 KPI grid)
-# ---------------------------------------------------------------------------
-
-
-def gauge_hero_html(scored_row: Any) -> str:
-    """Return HTML for the premium two-column gauge hero card.
-
-    Left column: animated SVG gauge with score + band pill.
-    Right column: 2×2 KPI grid (Emergency Runway, Monthly Surplus,
-    Debt Service Ratio, Essential Spending Ratio).
-    """
-    score = _safe_float(scored_row, "resilience_score")
-    band = str(scored_row["risk_band"]) if "risk_band" in scored_row else "Watch"
-
-    cx, cy, r = 85.0, 79.0, 55.0
-    bg_d = _arc_d(cx, cy, r, 135.0, 270.0)
-    fill_sweep = max((score / 100.0) * 270.0, 0.5)
-    fill_d = _arc_d(cx, cy, r, 135.0, fill_sweep)
-
-    if score >= 70:
-        arc_color = "#00A87A"
-    elif score >= 50:
-        arc_color = "#F5A623"
-    else:
-        arc_color = "#C0392B"
-
-    bg_badge, fg_badge = _BAND_CFG.get(band, ("#FFF3DC", "#8A5E00"))
-
-    # KPI values
-    runway = _safe_float(scored_row, "emergency_runway_months")
-    surplus = _safe_float(scored_row, "monthly_surplus")
-    dsr = _safe_float(scored_row, "debt_service_ratio")
-    esr = _safe_float(scored_row, "essential_spending_ratio")
-
-    def _kpi_color(val: float, good: float, bad: float) -> str:
-        """Return a semantic colour — green/amber/red relative to thresholds."""
-        if good > bad:  # higher is better (runway, surplus)
-            if val >= good:
-                return "#00A87A"
-            if val >= bad:
-                return "#D97706"
-            return "#C0392B"
-        else:  # lower is better (ratios)
-            if val <= good:
-                return "#00A87A"
-            if val <= bad:
-                return "#D97706"
-            return "#C0392B"
-
-    runway_c = _kpi_color(runway, 3.0, 1.0)
-    surplus_c = _kpi_color(surplus, 200.0, 0.0)
-    dsr_c = _kpi_color(dsr, 0.25, 0.40)
-    esr_c = _kpi_color(esr, 0.50, 0.65)
-
-    def _tile(label: str, value: str, color: str) -> str:
-        return (
-            '<div style="background:#F4F7F5;border:1px solid #DDE8E3;'
-            "border-radius:10px;padding:12px 14px;"
-            'box-shadow:0 1px 2px rgba(0,0,0,0.03)">'
-            f'<div style="font-size:9.5px;font-weight:700;'
-            f"text-transform:uppercase;letter-spacing:0.09em;"
-            f'color:#6B8A7F;margin-bottom:5px">{label}</div>'
-            f'<div style="font-size:19px;font-weight:700;'
-            f'color:{color};letter-spacing:-0.02em;line-height:1">'
-            f"{value}</div>"
-            "</div>"
-        )
-
-    tiles = (
-        _tile(
-            "Emergency Runway",
-            f"{runway:.1f} mo",
-            runway_c,
-        )
-        + _tile(
-            "Monthly Surplus",
-            f"£{surplus:+,.0f}",
-            surplus_c,
-        )
-        + _tile(
-            "Debt Service Ratio",
-            f"{dsr * 100:.0f}%",
-            dsr_c,
-        )
-        + _tile(
-            "Essential Spending",
-            f"{esr * 100:.0f}%",
-            esr_c,
-        )
-    )
-
+def logo_mark_html(size: int = 30) -> str:
+    """Return a minimal thin-stroke inline-SVG logo mark (no emoji)."""
+    p = palette()
     return (
-        '<div class="mb-hero-card" style="background:#fff;'
-        "border:1px solid #DDE8E3;"
-        "border-radius:18px;padding:24px 28px;margin-bottom:18px;"
-        "display:grid;"
-        "grid-template-columns:auto 1px 1fr;"
-        "gap:0 28px;align-items:center;"
-        'box-shadow:0 2px 14px rgba(0,0,0,0.07)">'
-        # ── Left: gauge SVG ───────────────────────────────────────────────
-        '<div style="display:flex;flex-direction:column;'
-        'align-items:center;flex-shrink:0">'
-        '<div style="position:relative;width:170px;height:138px">'
-        '<svg width="170" height="138" viewBox="0 0 170 138">'
-        "<defs>"
-        '<filter id="mbHeroGlow" x="-20%" y="-20%" width="140%" height="140%">'
-        '<feGaussianBlur stdDeviation="3.5" result="blur"/>'
-        "<feMerge>"
-        '<feMergeNode in="blur"/>'
-        '<feMergeNode in="SourceGraphic"/>'
-        "</feMerge>"
-        "</filter>"
-        "</defs>"
-        f'<path d="{bg_d}" stroke="#EEF3F0" stroke-width="16"'
-        ' fill="none" stroke-linecap="round"/>'
-        f'<path d="{fill_d}" stroke="{arc_color}" stroke-width="16"'
-        ' fill="none" stroke-linecap="round" filter="url(#mbHeroGlow)"/>'
-        "</svg>"
-        '<div style="position:absolute;inset:0;display:flex;'
-        "flex-direction:column;align-items:center;"
-        'justify-content:center;padding-top:6px">'
-        f'<div style="font-size:40px;font-weight:800;color:#0D2218;'
-        f'letter-spacing:-0.04em;line-height:1">{score:.0f}</div>'
-        f'<div style="font-size:12px;color:{arc_color};font-weight:600;'
-        f'margin-top:2px">/ 100</div>'
-        "</div>"
-        "</div>"
-        '<div style="font-size:10.5px;font-weight:700;color:#6B8A7F;'
-        "text-transform:uppercase;letter-spacing:0.09em;"
-        'margin:8px 0 7px;text-align:center">Financial Resilience</div>'
-        '<div style="display:inline-flex;align-items:center;gap:6px;'
-        f"padding:5px 14px;border-radius:100px;font-size:12px;font-weight:600;"
-        f"background:{bg_badge};color:{fg_badge};"
-        f'border:1px solid {fg_badge}22">'
-        f'<span style="width:7px;height:7px;border-radius:50%;'
-        f'background:{fg_badge};display:inline-block"></span>'
-        f"{band}"
-        "</div>"
-        "</div>"
-        # ── Vertical divider ──────────────────────────────────────────────
-        '<div class="mb-hero-divider" style="height:100%;min-height:130px;'
-        'background:#DDE8E3;align-self:stretch"></div>'
-        # ── Right: 2×2 KPI grid ───────────────────────────────────────────
-        '<div class="mb-hero-kpi-grid" style="display:grid;'
-        'grid-template-columns:1fr 1fr;gap:10px;align-content:center">'
-        + tiles
+        f'<div style="width:{size}px;height:{size}px;border-radius:8px;'
+        f"background:{p['ink']};display:flex;align-items:center;"
+        f'justify-content:center;flex-shrink:0">'
+        f'<svg viewBox="0 0 24 24" fill="none" stroke="{p["bg"]}" '
+        f'stroke-width="1.7" width="{int(size * 0.53)}" height="{int(size * 0.53)}">'
+        '<path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+        "</svg></div>"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Sidebar rail chrome
+# ---------------------------------------------------------------------------
+
+
+def sidebar_brand_block() -> None:
+    """Render the sidebar logo + product name block."""
+    p = palette()
+    st.markdown(
+        f'<div style="display:flex;align-items:center;gap:10px;'
+        f'margin-bottom:18px">'
+        f"{logo_mark_html(30)}"
+        f"<div>"
+        f"<div style=\"font-family:'Fraunces',serif;font-weight:560;"
+        f'font-size:16px;color:{p["ink"]};letter-spacing:-0.01em">'
+        f"MoneyBuffer</div>"
+        f'<div style="font-size:11px;color:{p["ink_muted"]}">'
+        f"Financial resilience</div>"
+        f"</div></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def sidebar_mini_score_card(label: str, score: float | None, band: str | None) -> None:
+    """Render the persistent mini score card in the sidebar."""
+    p = palette()
+    if score is None or band is None:
+        return
+    color = band_color(band, p)
+    st.markdown(
+        f'<div class="mb-card mb-numeric" style="padding:14px;'
+        f'display:flex;align-items:center;gap:12px;margin-top:8px">'
+        f'<span style="width:8px;height:8px;border-radius:50%;'
+        f'background:{color};flex-shrink:0"></span>'
+        f"<div>"
+        f'<div style="font-size:12px;color:{p["ink_muted"]}">{label}</div>'
+        f'<div style="font-size:19px;font-weight:700;color:{p["ink"]}">'
+        f"{score:.0f}</div>"
+        f"</div>"
+        f"<span style=\"margin-left:auto;font-family:'Fraunces',serif;"
+        f"font-weight:560;font-size:9.5px;text-transform:uppercase;"
+        f"letter-spacing:0.05em;color:{color};background:{color}22;"
+        f'padding:3px 8px;border-radius:20px">{band}</span>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def context_strip_html(label: str, score: float | None, band: str | None) -> str:
+    """Return HTML for the persistent top-of-page context strip.
+
+    Duplicates the sidebar mini score card's information in the main
+    content column so context survives when the native sidebar collapses
+    behind a hamburger menu on narrow/mobile viewports.
+    """
+    p = palette()
+    if score is None or band is None:
+        pill = ""
+    else:
+        color = band_color(band, p)
+        pill = (
+            f'<span class="mb-numeric">Score <strong>{score:.0f}</strong></span>'
+            f'<span style="color:{p["border"]}">&middot;</span>'
+            f"<span style=\"font-family:'Fraunces',serif;font-weight:560;"
+            f"font-size:9px;text-transform:uppercase;letter-spacing:0.05em;"
+            f"color:{color};background:{color}22;padding:2px 7px;"
+            f'border-radius:20px">{band}</span>'
+        )
+    return (
+        f'<div style="height:40px;border-bottom:1px solid {p["border"]};'
+        f"display:flex;align-items:center;gap:10px;font-size:12.5px;"
+        f'color:{p["ink_muted"]};margin-bottom:12px">'
+        f'<strong style="color:{p["ink"]}">{label}</strong>'
+        + (f'<span style="color:{p["border"]}">&middot;</span>' if pill else "")
+        + pill
         + "</div>"
-        "</div>"
-    )
-
-
-def adjust_banner_html(selected_type: str) -> str:
-    """Return HTML for the score-adjustment info banner.
-
-    Tells the user they are viewing a demo profile and how to edit inputs.
-    """
-    return (
-        '<div style="background:#E8F2FD;border:1px solid #BAD7F5;'
-        "border-left:3px solid #1D5FAE;border-radius:10px;"
-        "padding:11px 16px;font-size:13px;color:#1D406B;"
-        "margin-bottom:14px;display:flex;gap:10px;"
-        'align-items:flex-start">'
-        '<span style="flex-shrink:0;font-size:15px;line-height:1.5">ℹ️</span>'
-        '<span style="line-height:1.6">'
-        f"Viewing the <strong>{selected_type}</strong> demo profile — "
-        "fictional data for illustration only. "
-        "Tick <strong>✏️ Edit my inputs</strong> below to enter your own "
-        "income, bills and savings and see your personalised score."
-        "</span>"
-        "</div>"
     )
 
 
 # ---------------------------------------------------------------------------
-# Score driver progress bars
+# Hero score (ring + numeral + band pill)
 # ---------------------------------------------------------------------------
 
 
@@ -1121,84 +449,299 @@ def _safe_float(row: Any, key: str, default: float = 0.0) -> float:
         return default
 
 
-def _driver_color(score: float, good_thresh: float = 65.0) -> str:
-    if score >= good_thresh:
-        return "#00A87A"
-    if score >= 35.0:
-        return "#F5A623"
-    return "#C0392B"
+def ring_hero_html(scored_row: Any, narrative: str = "") -> str:
+    """Return HTML for the hero score ring + numeral + band pill card."""
+    p = palette()
+    score = _safe_float(scored_row, "resilience_score")
+    band = str(scored_row["risk_band"]) if "risk_band" in scored_row else "Watch"
+    color = band_color(band, p)
 
+    r = 72.0
+    circumference = 2 * 3.14159265 * r
+    dash = max((score / 100.0) * circumference, 1.0)
+    gap = circumference - dash
 
-_DRIVER_META: list[tuple[str, str, str]] = [
-    ("Emergency Runway", "emergency_runway_score", "🛡️"),
-    ("Essential Spending", "essential_spending_score", "🏠"),
-    ("Debt Service", "debt_service_score", "💳"),
-    ("Monthly Surplus", "surplus_score", "📊"),
-    ("Credit Dependency", "credit_dependency_score", "💰"),
-]
-
-
-def driver_bars_html(scored_row: Any) -> str:
-    """
-    Return HTML for the score-driver progress bars card.
-
-    Reads the five sub-score columns produced by
-    ``calculate_resilience_score``.
-    """
-    rows_html = []
-    for name, key, icon in _DRIVER_META:
-        score = _safe_float(scored_row, key)
-        pct = max(0, min(100, round(score)))
-        color = _driver_color(score)
-        # 2-char hex opacity suffix: 1A ≈ 10%, 33 ≈ 20%
-        pill_bg = f"{color}22"
-        rows_html.append(
-            f'<div style="margin-bottom:15px">'
-            f'<div style="display:flex;justify-content:space-between;'
-            f'align-items:center;margin-bottom:5px">'
-            f'<div style="display:flex;align-items:center;gap:7px">'
-            f'<span style="font-size:15px;line-height:1">{icon}</span>'
-            f'<span style="font-size:12.5px;font-weight:500;'
-            f'color:#3D5A4E">{name}</span>'
-            f"</div>"
-            f'<span style="font-size:11.5px;font-weight:700;color:{color};'
-            f"background:{pill_bg};padding:2px 9px;"
-            f'border-radius:20px">{score:.0f}</span>'
-            f"</div>"
-            f'<div style="height:8px;background:#F4F7F5;'
-            f'border-radius:100px;overflow:hidden">'
-            f'<div style="height:8px;border-radius:100px;'
-            f"background:linear-gradient(90deg,{color}BB,{color});"
-            f'width:{pct}%"></div>'
-            f"</div></div>"
-        )
+    narrative_html = (
+        f'<div style="font-size:14px;color:{p["ink_muted"]};'
+        f'line-height:1.6;margin-top:8px;max-width:52ch">{narrative}</div>'
+        if narrative
+        else ""
+    )
 
     return (
-        '<div style="background:#fff;border:1px solid #DDE8E3;'
-        "border-radius:14px;padding:20px 22px;margin-bottom:16px;"
-        'box-shadow:0 1px 3px rgba(0,0,0,0.05)">'
-        '<div style="font-size:13.5px;font-weight:700;color:#0D2218;'
-        'margin-bottom:16px;display:flex;align-items:center;gap:8px">'
-        "<span>📈</span><span>Score drivers</span></div>"
-        + "".join(rows_html)
-        + "</div>"
+        f'<div class="mb-card mb-hero-card" style="padding:28px 32px;display:grid;'
+        f"grid-template-columns:auto 1fr;gap:32px;align-items:center;"
+        f'margin-bottom:18px">'
+        f'<div style="position:relative;width:168px;height:168px;flex-shrink:0">'
+        f'<svg viewBox="0 0 168 168" style="width:168px;height:168px;'
+        f'transform:rotate(-90deg)">'
+        f'<circle cx="84" cy="84" r="{r}" fill="none" stroke="{p["border"]}" '
+        'stroke-width="9"/>'
+        f'<circle cx="84" cy="84" r="{r}" fill="none" stroke="{color}" '
+        f'stroke-width="9" stroke-linecap="round" '
+        f'stroke-dasharray="{dash:.1f} {gap:.1f}"/>'
+        "</svg>"
+        '<div style="position:absolute;inset:0;display:flex;'
+        'flex-direction:column;align-items:center;justify-content:center">'
+        f'<div class="mb-numeric" style="font-size:50px;font-weight:700;'
+        f'color:{p["ink"]};line-height:1">{score:.0f}</div>'
+        f'<div style="font-size:11.5px;color:{p["ink_muted"]}">out of 100</div>'
+        f"<span style=\"margin-top:9px;font-family:'Fraunces',serif;"
+        f"font-weight:560;font-size:10.5px;text-transform:uppercase;"
+        f"letter-spacing:0.05em;color:{color};background:{color}22;"
+        f'padding:4px 11px;border-radius:20px">{band}</span>'
+        "</div></div>"
+        f'<div><div style="font-size:15px;font-weight:600;color:{p["ink"]}">'
+        "Financial resilience</div>"
+        f"{narrative_html}</div>"
+        "</div>"
+    )
+
+
+def kpi_tile_html(label: str, value: str, context: str, band: str = "Stable") -> str:
+    """Return HTML for one KPI tile with a left-border risk-band accent."""
+    p = palette()
+    color = band_color(band, p)
+    return (
+        f'<div class="mb-card mb-numeric" style="padding:16px 18px;'
+        f'border-left:3px solid {color}">'
+        f'<div style="font-size:11px;text-transform:uppercase;'
+        f'letter-spacing:0.05em;color:{p["ink_muted"]};margin-bottom:8px">'
+        f"{label}</div>"
+        f'<div style="font-size:24px;font-weight:600;color:{p["ink"]}">{value}</div>'
+        f'<div style="font-size:12px;color:{p["ink_muted"]};margin-top:4px">'
+        f"{context}</div>"
+        "</div>"
+    )
+
+
+def kpi_grid_html(tiles: list[str]) -> str:
+    """Return HTML wrapping KPI tiles in a responsive grid."""
+    return (
+        '<div class="mb-kpi-grid" style="display:grid;'
+        "grid-template-columns:repeat(4,1fr);"
+        'gap:14px;margin-bottom:18px">' + "".join(tiles) + "</div>"
     )
 
 
 # ---------------------------------------------------------------------------
-# Action cards
+# Score driver bars
 # ---------------------------------------------------------------------------
 
-# (bg_tint, border_tint, accent_color)
-_ACTION_STYLE: dict[str, tuple[str, str, str]] = {
-    "urgent": ("#FFF5F5", "#FECACA", "#C53030"),
-    "medium": ("#FFFBF0", "#FDE68A", "#D97706"),
-    "positive": ("#F0FBF7", "#A7F3D0", "#00A87A"),
-}
-_ACTION_ICON: dict[str, str] = {
-    "urgent": "🔴",
-    "medium": "📌",
-    "positive": "✅",
+_DRIVER_META: list[tuple[str, str]] = [
+    ("Emergency runway", "emergency_runway_score"),
+    ("Essential spending", "essential_spending_score"),
+    ("Debt service", "debt_service_score"),
+    ("Monthly surplus", "surplus_score"),
+    ("Credit dependency", "credit_dependency_score"),
+]
+
+
+def _driver_band(score: float) -> str:
+    if score >= 65:
+        return "Stable"
+    if score >= 35:
+        return "Watch"
+    return "Critical"
+
+
+def driver_bars_html(scored_row: Any) -> str:
+    """Return HTML for the five score-driver progress bars card."""
+    p = palette()
+    rows = []
+    for name, key in _DRIVER_META:
+        score = _safe_float(scored_row, key)
+        pct = max(0, min(100, round(score)))
+        color = band_color(_driver_band(score), p)
+        rows.append(
+            '<div style="margin-bottom:14px">'
+            '<div style="display:flex;justify-content:space-between;'
+            f'align-items:center;margin-bottom:5px">'
+            f'<span style="font-size:13px;font-weight:500;color:{p["ink"]}">'
+            f"{name}</span>"
+            f'<span class="mb-numeric" style="font-size:11.5px;font-weight:700;'
+            f"color:{color};background:{color}22;padding:2px 9px;"
+            f'border-radius:20px">{score:.0f}</span>'
+            "</div>"
+            f'<div style="height:6px;background:{p["border"]};border-radius:100px;'
+            'overflow:hidden">'
+            f'<div style="height:100%;border-radius:100px;width:{pct}%;'
+            f'background:{color}"></div></div></div>'
+        )
+    return f'<div class="mb-card" style="padding:20px 22px">{"".join(rows)}</div>'
+
+
+# ---------------------------------------------------------------------------
+# Spending breakdown — ranked list (donut chart lives in charts.py)
+# ---------------------------------------------------------------------------
+
+
+def spending_rank_row_html(label: str, amount: float, share: float, color: str) -> str:
+    """Return HTML for one ranked-list row in the spending breakdown card."""
+    p = palette()
+    pct = max(0.0, min(100.0, share * 100))
+    return (
+        '<div style="display:grid;grid-template-columns:110px 1fr 90px;'
+        'align-items:center;gap:12px;margin-bottom:12px">'
+        f'<div style="font-size:13.5px;font-weight:500;color:{p["ink"]}">{label}</div>'
+        f'<div style="height:6px;border-radius:3px;background:{p["border"]};'
+        'overflow:hidden">'
+        f'<div style="height:100%;border-radius:3px;width:{pct:.1f}%;'
+        f'background:{color}"></div></div>'
+        f'<div class="mb-numeric" style="font-size:13.5px;font-weight:500;'
+        f'color:{p["ink"]};text-align:right">£{amount:,.0f}</div>'
+        "</div>"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Page chrome
+# ---------------------------------------------------------------------------
+
+
+def page_title(title: str, subtitle: str = "") -> None:
+    """Render the Fraunces page H1 + muted subtitle."""
+    p = palette()
+    sub_html = (
+        f'<p style="margin:6px 0 0;color:{p["ink_muted"]};font-size:14px;'
+        f'max-width:70ch">{subtitle}</p>'
+        if subtitle
+        else ""
+    )
+    st.markdown(
+        f'<div style="margin-bottom:24px">'
+        f'<h1 style="font-size:27px;font-weight:600;color:{p["ink"]};'
+        f'margin:0">{title}</h1>'
+        f"{sub_html}</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def zone_label(text: str) -> None:
+    """Render a small uppercase zone label above a group of cards."""
+    p = palette()
+    st.markdown(
+        f'<div style="font-size:12.5px;font-weight:600;text-transform:uppercase;'
+        f'letter-spacing:0.05em;color:{p["ink_muted"]};margin:28px 0 12px">'
+        f"{text}</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def page_footer(version: str) -> None:
+    """Render the slim global footer."""
+    p = palette()
+    st.markdown(
+        f'<div style="margin-top:2.5rem;padding:1.1rem 0;'
+        f"border-top:1px solid {p['border']};font-size:11.5px;"
+        f'color:{p["ink_muted"]};text-align:center;line-height:1.6">'
+        f"MoneyBuffer UK &nbsp;&middot;&nbsp; Educational prototype "
+        f"&nbsp;&middot;&nbsp; v{version} &nbsp;&middot;&nbsp; "
+        "Not financial advice &nbsp;&middot;&nbsp; "
+        "Not a guaranteed scam detector<br>"
+        "Outputs are illustrative only. Always verify important information "
+        "independently. See Learn &amp; Disclosures for full scope."
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def adjust_banner_html(selected_type: str, *, is_uploaded: bool = False) -> str:
+    """Return HTML for the score-adjustment info banner."""
+    p = palette()
+    description = (
+        f"Viewing <strong>{selected_type}</strong>, loaded from your CSV. "
+        if is_uploaded
+        else f"Viewing the <strong>{selected_type}</strong> demo profile — "
+        "fictional data for illustration only. "
+    )
+    return (
+        f'<div style="background:{p["gold_tint"]};border:1px solid {p["border"]};'
+        f"border-left:3px solid {p['gold']};border-radius:10px;"
+        f"padding:11px 16px;font-size:13px;color:{p['ink']};"
+        'margin-bottom:14px;line-height:1.6">'
+        f"{description}"
+        "Tick <strong>Edit my inputs</strong> below to enter your own income, "
+        "bills and savings and see your personalised score."
+        "</div>"
+    )
+
+
+def warning_banner(text: str) -> None:
+    """Render a full-width warning notice with a left accent border."""
+    p = palette()
+    st.markdown(
+        f'<div style="background:{p["watch_tint"]};border:1px solid {p["border"]};'
+        f"border-left:3px solid {p['watch']};border-radius:10px;"
+        f"padding:11px 15px;font-size:13px;color:{p['ink']};"
+        'margin-bottom:16px;line-height:1.6">'
+        f"{text}</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def hint_html(text: str) -> str:
+    """Return HTML for an improvement-hint card with a left accent."""
+    p = palette()
+    return (
+        f'<div style="background:{p["stable_tint"]};border:1px solid {p["border"]};'
+        f"border-left:3px solid {p['stable']};border-radius:10px;"
+        f"padding:12px 16px;font-size:13px;color:{p['ink']};"
+        'margin:6px 0 12px;line-height:1.6">'
+        f"{text}</div>"
+    )
+
+
+def cross_alert_html(text: str) -> str:
+    """Return HTML for the combined financial + scam risk alert card."""
+    p = palette()
+    return (
+        f'<div style="background:{p["critical_tint"]};border:1px solid {p["border"]};'
+        f"border-left:4px solid {p['critical']};border-radius:10px;"
+        f"padding:12px 15px;color:{p['ink']};font-size:13px;"
+        'margin:0.75rem 0 1rem;line-height:1.6">'
+        f"<strong>Combined risk notice:</strong> {text}</div>"
+    )
+
+
+def explain_bullets_html(reasons: list[str]) -> str:
+    """Return HTML for score-explanation bullet rows."""
+    p = palette()
+    items = []
+    for i, r in enumerate(reasons):
+        border = "none" if i == len(reasons) - 1 else f"1px solid {p['border']}"
+        items.append(
+            f'<div style="padding:9px 0;font-size:13.5px;color:{p["ink"]};'
+            f'line-height:1.6;border-bottom:{border}">{r}</div>'
+        )
+    return "".join(items)
+
+
+def red_flag_items_html(red_flags: list[dict]) -> str:
+    """Return HTML for detected scam red-flag items."""
+    p = palette()
+    if not red_flags:
+        return (
+            f'<div style="background:{p["surface_raised"]};'
+            f"border:1px dashed {p['border']};border-radius:10px;"
+            f'padding:12px 15px;font-size:13px;color:{p["ink_muted"]}">'
+            "No major rule-based red flags were detected.</div>"
+        )
+    items = []
+    for flag in red_flags:
+        matches_str = ", ".join(str(m) for m in flag["matches"])
+        items.append(
+            f'<div class="mb-card" style="border-left:3px solid {p["critical"]};'
+            'padding:10px 14px;margin-bottom:6px;font-size:13px">'
+            f"<strong>{flag['label']}:</strong> {matches_str}</div>"
+        )
+    return "".join(items)
+
+
+_ACTION_KEY: dict[str, str] = {
+    "urgent": "critical",
+    "medium": "watch",
+    "positive": "stable",
 }
 
 
@@ -1207,146 +750,57 @@ def action_cards_html(
     style: str = "medium",
     empty_message: str = "No action prompts from the current inputs.",
 ) -> str:
-    """Return HTML for a list of coloured action items."""
+    """Return HTML for a list of risk-band-coloured action items."""
+    p = palette()
     if not actions:
         return (
-            '<div style="background:#F4F7F5;border:1px dashed #DDE8E3;'
-            "border-radius:10px;padding:13px 15px;font-size:13px;"
-            f'color:#6B8A7F">ℹ️ {empty_message}</div>'
+            f'<div style="background:{p["surface_raised"]};'
+            f"border:1px dashed {p['border']};border-radius:10px;"
+            f'padding:13px 15px;font-size:13px;color:{p["ink_muted"]}">'
+            f"{empty_message}</div>"
         )
-    bg_tint, border_tint, accent = _ACTION_STYLE.get(
-        style, ("#FFFBF0", "#FDE68A", "#D97706")
-    )
-    icon = _ACTION_ICON.get(style, "•")
+    color = p[_ACTION_KEY.get(style, "watch")]
     cards = []
     for action in actions:
         cards.append(
-            f'<div style="background:{bg_tint};'
-            f"border:1px solid {border_tint};"
-            f"border-left:3px solid {accent};border-radius:10px;"
-            f"padding:12px 16px;margin-bottom:7px;"
-            f"display:flex;align-items:flex-start;gap:10px;"
-            f"font-size:13px;color:#1A2E25;line-height:1.55;"
-            f'box-shadow:0 1px 2px rgba(0,0,0,0.03)">'
-            f'<span style="flex-shrink:0;font-size:15px;'
-            f'margin-top:1px">{icon}</span>'
-            f"<span>{action}</span></div>"
+            f'<div class="mb-card" style="border-left:3px solid {color};'
+            "padding:12px 16px;margin-bottom:7px;font-size:13.5px;"
+            f'color:{p["ink"]};line-height:1.6">{action}</div>'
         )
     return "".join(cards)
 
 
-# ---------------------------------------------------------------------------
-# Support link cards
-# ---------------------------------------------------------------------------
-
-
-def support_link_card_html(
-    name: str,
-    url: str,
-    use_case: str,
-    reason: str = "",
-) -> str:
+def support_link_card_html(name: str, url: str, use_case: str, reason: str = "") -> str:
     """Return HTML for a support-resource link card."""
+    p = palette()
     reason_html = (
-        f'<div style="font-size:11px;color:#6B8A7F;margin-top:2px">'
+        f'<div style="font-size:11px;color:{p["ink_muted"]};margin-top:2px">'
         f"Why shown: {reason}</div>"
         if reason
         else ""
     )
     return (
-        '<div style="background:#fff;border:1px solid #DDE8E3;'
-        "border-radius:10px;padding:12px 15px;margin-bottom:8px;"
-        'box-shadow:0 1px 2px rgba(0,0,0,0.03)">'
-        '<div style="font-size:13px;font-weight:600">'
-        f'<a href="{url}" target="_blank" '
-        f'style="color:#00A87A;text-decoration:none">{name}</a>'
-        "</div>"
-        f'<div style="font-size:12.5px;color:#3D5A4E;'
-        f'margin:3px 0 2px">{use_case}</div>'
-        f"{reason_html}</div>"
+        f'<div class="mb-card" style="padding:12px 15px;margin-bottom:8px">'
+        f'<div style="font-size:13.5px;font-weight:600">'
+        f'<a href="{url}" target="_blank" style="color:{p["teal"]};'
+        f'text-decoration:none">{name}</a></div>'
+        f'<div style="font-size:12.5px;color:{p["ink_muted"]};margin:3px 0 2px">'
+        f"{use_case}</div>{reason_html}</div>"
     )
-
-
-# ---------------------------------------------------------------------------
-# Misc HTML helpers
-# ---------------------------------------------------------------------------
-
-
-def cross_alert_html(text: str) -> str:
-    """Return HTML for the combined-risk purple alert card."""
-    return (
-        '<div style="background:#F0E8FD;border:1px solid #C4B5FD;'
-        "border-left:4px solid #7C3AED;border-radius:10px;"
-        "padding:12px 15px;color:#3B0764;font-size:13px;"
-        'margin:0.75rem 0 1rem;line-height:1.6">'
-        f"🔮 <strong>Combined risk notice:</strong> {text}</div>"
-    )
-
-
-def hint_html(text: str) -> str:
-    """Return HTML for a green improvement-hint card with left accent."""
-    return (
-        '<div style="background:#E0F5EE;border:1px solid #A3E4CB;'
-        "border-left:3px solid #00A87A;border-radius:10px;"
-        "padding:12px 16px;font-size:13px;color:#0A6B4A;"
-        "margin:6px 0 12px;display:flex;gap:10px;"
-        'align-items:flex-start">'
-        '<span style="flex-shrink:0;font-size:16px;line-height:1.4">💡</span>'
-        f'<span style="line-height:1.6">{text}</span></div>'
-    )
-
-
-def explain_bullets_html(reasons: list[str]) -> str:
-    """Return HTML for score-explanation bullet rows."""
-    items = []
-    for i, r in enumerate(reasons):
-        border = "none" if i == len(reasons) - 1 else "1px solid #F4F7F5"
-        items.append(
-            f'<div style="display:flex;align-items:flex-start;gap:8px;'
-            f"padding:7px 0;font-size:13px;color:#3D5A4E;"
-            f'line-height:1.55;border-bottom:{border}">'
-            f"<span>📊</span><span>{r}</span></div>"
-        )
-    return "".join(items)
-
-
-def red_flag_items_html(red_flags: list[dict]) -> str:
-    """Return HTML for scam red-flag items."""
-    if not red_flags:
-        return (
-            '<div style="background:#F4F7F5;border:1px dashed #DDE8E3;'
-            "border-radius:10px;padding:12px 15px;font-size:13px;"
-            'color:#6B8A7F">'
-            "✅ No major rule-based red flags were detected.</div>"
-        )
-    items = []
-    for flag in red_flags:
-        matches_str = ", ".join(str(m) for m in flag["matches"])
-        items.append(
-            '<div style="background:#fff;border:1px solid #DDE8E3;'
-            "border-left:3px solid #9B2220;border-radius:10px;"
-            "padding:10px 14px;margin-bottom:6px;"
-            "display:flex;align-items:flex-start;gap:9px;"
-            'font-size:13px">'
-            "<span>🚩</span>"
-            f"<span><strong>{flag['label']}:</strong> "
-            f"{matches_str}</span></div>"
-        )
-    return "".join(items)
 
 
 def band_comparison_html(baseline_band: str, stressed_band: str) -> str:
     """Return HTML for the baseline vs stressed band chip row."""
+    p = palette()
 
     def _chip(label: str, band: str) -> str:
-        bg, fg = _BAND_CFG.get(band, ("#FFF3DC", "#8A5E00"))
+        color = band_color(band, p)
         return (
             f'<span style="display:inline-flex;align-items:center;gap:6px;'
             f"padding:5px 14px;border-radius:100px;font-size:12px;"
-            f'font-weight:600;background:{bg};color:{fg}">'
-            f'<span style="font-size:10px;font-weight:700;'
-            f"text-transform:uppercase;letter-spacing:.06em;"
-            f'margin-right:2px;color:{fg}">{label}</span>'
+            f'font-weight:600;background:{color}22;color:{color}">'
+            f'<span style="font-size:10px;font-weight:700;text-transform:'
+            f'uppercase;letter-spacing:.06em;margin-right:2px">{label}</span>'
             f"{band}</span>"
         )
 
@@ -1358,182 +812,99 @@ def band_comparison_html(baseline_band: str, stressed_band: str) -> str:
 
 
 def comparison_cards_html(comparison: Any) -> str:
-    """Return a before/after card pair for bill shock comparison.
-
-    ``comparison`` is a Series/dict with keys: baseline_score,
-    stressed_score, baseline_monthly_surplus, stressed_monthly_surplus,
-    baseline_runway_months, stressed_runway_months.
-    """
+    """Return a before/after card pair for the stress-test comparison."""
+    p = palette()
     b_score = float(comparison["baseline_score"])
     s_score = float(comparison["stressed_score"])
     delta = s_score - b_score
-    delta_color = "#00A87A" if delta >= 0 else "#C0392B"
+    delta_color = p["stable"] if delta >= 0 else p["critical"]
     delta_sign = "+" if delta >= 0 else ""
-    delta_icon = "▲" if delta >= 0 else "▼"
 
     b_sur = float(comparison["baseline_monthly_surplus"])
     s_sur = float(comparison["stressed_monthly_surplus"])
     b_run = float(comparison["baseline_runway_months"])
     s_run = float(comparison["stressed_runway_months"])
 
-    def _m(v: float) -> str:
-        return f"GBP {v:,.0f}"
-
-    base_card = (
-        '<div style="background:#fff;border:1px solid #DDE8E3;'
-        "border-top:3px solid #00A87A;border-radius:14px;"
-        'padding:18px 20px;box-shadow:0 1px 4px rgba(0,0,0,0.05)">'
-        '<div style="font-size:10px;font-weight:700;letter-spacing:0.08em;'
-        'text-transform:uppercase;color:#6B8A7F;margin-bottom:8px">'
-        "Before — Baseline</div>"
-        f'<div style="font-size:38px;font-weight:800;letter-spacing:-0.03em;'
-        f'color:#0D2218;line-height:1">{b_score:.1f}</div>'
-        '<div style="font-size:11px;color:#6B8A7F;margin-bottom:12px">'
-        "&nbsp;/ 100</div>"
-        f'<div style="font-size:12px;color:#6B8A7F;margin-top:4px">'
-        f"Surplus: <strong style='color:#0D2218'>{_m(b_sur)}</strong>"
-        "</div>"
-        f'<div style="font-size:12px;color:#6B8A7F;margin-top:4px">'
-        f"Runway: <strong style='color:#0D2218'>{b_run:.1f}&nbsp;mo</strong>"
-        "</div></div>"
-    )
+    def _card(label: str, score: float, sur: float, run: float, color: str) -> str:
+        return (
+            f'<div class="mb-card mb-numeric" style="border-top:3px solid {color};'
+            'padding:18px 20px">'
+            f'<div style="font-size:10px;font-weight:700;letter-spacing:0.08em;'
+            f'text-transform:uppercase;color:{p["ink_muted"]};margin-bottom:8px">'
+            f"{label}</div>"
+            f'<div style="font-size:36px;font-weight:700;color:{p["ink"]};'
+            f'line-height:1">{score:.1f}</div>'
+            f'<div style="font-size:11px;color:{p["ink_muted"]};'
+            'margin-bottom:12px">out of 100</div>'
+            f'<div style="font-size:12px;color:{p["ink_muted"]}">Surplus: '
+            f'<strong style="color:{p["ink"]}">£{sur:,.0f}</strong></div>'
+            f'<div style="font-size:12px;color:{p["ink_muted"]};margin-top:4px">'
+            f'Runway: <strong style="color:{p["ink"]}">{run:.1f} mo</strong></div>'
+            "</div>"
+        )
 
     arrow = (
         '<div style="display:flex;flex-direction:column;align-items:center;'
-        'justify-content:center;gap:4px;padding-top:18px;min-width:52px">'
-        f'<div style="font-size:24px;color:{delta_color}">{delta_icon}</div>'
+        'justify-content:center;gap:4px;padding-top:18px;min-width:60px">'
         f'<div style="font-size:13px;font-weight:700;color:{delta_color}">'
         f"{delta_sign}{delta:.1f}</div>"
-        '<div style="font-size:9.5px;color:#6B8A7F;text-transform:uppercase;'
-        'letter-spacing:.05em">score</div>'
-        "</div>"
-    )
-
-    stress_card = (
-        '<div style="background:#fff;border:1px solid #DDE8E3;'
-        f"border-top:3px solid {delta_color};border-radius:14px;"
-        'padding:18px 20px;box-shadow:0 1px 4px rgba(0,0,0,0.05)">'
-        '<div style="font-size:10px;font-weight:700;letter-spacing:0.08em;'
-        f'text-transform:uppercase;color:{delta_color};margin-bottom:8px">'
-        "After — Stressed</div>"
-        f'<div style="font-size:38px;font-weight:800;letter-spacing:-0.03em;'
-        f'color:{delta_color};line-height:1">{s_score:.1f}</div>'
-        '<div style="font-size:11px;color:#6B8A7F;margin-bottom:12px">'
-        "&nbsp;/ 100</div>"
-        f'<div style="font-size:12px;color:#6B8A7F;margin-top:4px">'
-        f"Surplus: <strong style='color:#0D2218'>{_m(s_sur)}</strong>"
-        "</div>"
-        f'<div style="font-size:12px;color:#6B8A7F;margin-top:4px">'
-        f"Runway: <strong style='color:#0D2218'>{s_run:.1f}&nbsp;mo</strong>"
-        "</div></div>"
+        f'<div style="font-size:9.5px;color:{p["ink_muted"]};'
+        'text-transform:uppercase;letter-spacing:.05em">score</div></div>'
     )
 
     return (
         '<div class="mb-comparison-grid" style="display:grid;'
-        "grid-template-columns:1fr auto 1fr;gap:12px;"
-        'align-items:start;margin-bottom:16px">'
-        + base_card
+        "grid-template-columns:1fr auto 1fr;"
+        'gap:12px;align-items:start;margin-bottom:16px">'
+        + _card("Before — Baseline", b_score, b_sur, b_run, p["stable"])
         + arrow
-        + stress_card
+        + _card("After — Stressed", s_score, s_sur, s_run, delta_color)
         + "</div>"
     )
 
 
-# ---------------------------------------------------------------------------
-# Scam risk visual card
-# ---------------------------------------------------------------------------
-
-_SCAM_CARD_CFG: dict[str, tuple[str, str, str, str]] = {
-    #            bg          border      fg_main     fg_muted
-    "Low": ("#E0F5EE", "#A3E4CB", "#0A6B4A", "#3D9970"),
-    "Medium": ("#FFF8E1", "#FFD54F", "#7A4A00", "#AA7800"),
-    "High": ("#FFF0F0", "#FECACA", "#9B2220", "#C0392B"),
-    "Severe": ("#3D0000", "#7B1414", "#FF9999", "#FF6B6B"),
+_SCAM_ACTION_LABEL: dict[str, str] = {
+    "High": "Stop and verify before acting",
+    "Severe": "Stop and verify before acting",
+    "Medium": "Be cautious — check before responding",
+    "Low": "Lower risk — but always stay alert",
 }
 
 
 def scam_risk_card_html(scam_result: dict) -> str:
-    """Return a large visual scam-risk header card."""
+    """Return the scam-risk result card, including the measured detection caveat."""
+    p = palette()
     score = int(scam_result.get("risk_score", 0))
     band = str(scam_result.get("risk_band", "Medium"))
     scam_type = str(scam_result.get("scam_type", "Unknown"))
-    red_flags = scam_result.get("red_flags", [])
-    n_flags = len(red_flags)
-
-    bg, border, fg, fg_muted = _SCAM_CARD_CFG.get(band, _SCAM_CARD_CFG["Medium"])
-
-    bg_style = (
-        "linear-gradient(135deg,#3D0000 0%,#6B0000 100%)" if band == "Severe" else bg
-    )
-
-    if band in ("High", "Severe"):
-        action_label = "⛔ Stop and verify before acting"
-    elif band == "Medium":
-        action_label = "⚠️ Be cautious — check before responding"
-    else:
-        action_label = "✓ Lower risk — but always stay alert"
-
+    n_flags = len(scam_result.get("red_flags", []))
+    color = scam_band_color(band, p)
+    action_label = _SCAM_ACTION_LABEL.get(band, "Be cautious — check before responding")
     flag_word = "flag" if n_flags == 1 else "flags"
 
     return (
-        f'<div class="mb-scam-card" style="background:{bg_style};'
-        f"border:1px solid {border};"
-        f"border-radius:16px;padding:20px 26px;margin-bottom:20px;"
-        f"display:flex;align-items:center;gap:22px;flex-wrap:wrap;"
-        f'box-shadow:0 2px 14px rgba(0,0,0,0.09)">'
+        f'<div class="mb-card mb-numeric" style="padding:20px 26px;'
+        f"border-left:3px solid {color};display:flex;align-items:center;"
+        'gap:22px;flex-wrap:wrap;margin-bottom:16px">'
         f'<div style="text-align:center;flex-shrink:0">'
-        f'<div style="font-size:54px;font-weight:800;color:{fg};'
-        f'line-height:1;letter-spacing:-0.03em">{score}</div>'
-        f'<div style="font-size:10.5px;color:{fg_muted};font-weight:600;'
-        f'margin-top:3px;text-transform:uppercase;letter-spacing:0.06em">'
-        f"Risk score / 100</div>"
-        f"</div>"
-        f'<div class="mb-scam-divider" style="width:1px;height:66px;'
-        f'background:{fg};opacity:0.18;flex-shrink:0"></div>'
-        f'<div style="flex:1;min-width:150px">'
-        f'<div style="font-size:20px;font-weight:700;color:{fg};'
-        f'letter-spacing:-0.02em;margin-bottom:4px">{band} Risk</div>'
-        f'<div style="font-size:12.5px;color:{fg_muted};margin-bottom:12px">'
-        f"{scam_type}&nbsp;·&nbsp;{n_flags} red {flag_word} detected</div>"
-        f'<div style="display:inline-flex;align-items:center;gap:6px;'
-        f"background:{fg}22;border:1px solid {fg}44;border-radius:8px;"
-        f'padding:6px 13px;font-size:12px;font-weight:600;color:{fg}">'
+        f'<div style="font-size:44px;font-weight:700;color:{p["ink"]};'
+        f'line-height:1">{score}<span style="font-size:14px;'
+        f'color:{p["ink_muted"]};font-weight:400"> / 100</span></div>'
+        f"<span style=\"font-family:'Fraunces',serif;font-weight:560;"
+        f"font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;"
+        f"color:{color};background:{color}22;padding:4px 11px;"
+        f'border-radius:20px;display:inline-block;margin-top:6px">'
+        f"{band} risk</span>"
+        "</div>"
+        f'<div style="flex:1;min-width:180px">'
+        f'<div style="font-size:13px;color:{p["ink_muted"]};margin-bottom:8px">'
+        f"{scam_type} &middot; {n_flags} red {flag_word} detected</div>"
+        f'<div style="font-size:13px;color:{p["ink"]};font-weight:600">'
         f"{action_label}</div>"
-        f"</div>"
-        f"</div>"
+        f'<div style="font-size:12px;color:{p["ink_muted"]};margin-top:10px;'
+        f'padding-top:10px;border-top:1px solid {p["border"]}">'
+        "Detects roughly 22% of scam messages and flags about 10% of "
+        "legitimate ones in independent testing — treat this as a prompt "
+        "to verify, not a guarantee.</div>"
+        "</div></div>"
     )
-
-
-# ---------------------------------------------------------------------------
-# Sticky section navigation bar
-# ---------------------------------------------------------------------------
-
-_NAV_SECTIONS = [
-    ("section-health", "Financial Health Check"),
-    ("section-shock", "Bill Shock Simulator"),
-    ("section-scam", "Scam Checker"),
-    ("section-actions", "Action Plan"),
-    ("section-guide", "How to Use"),
-]
-
-
-def nav_bar_html() -> str:
-    """Return the sticky anchor-link navigation bar HTML."""
-    links = "".join(
-        f'<a href="#{anchor}">{label}</a>' for anchor, label in _NAV_SECTIONS
-    )
-    return f'<div class="mb-nav-wrap"><div class="mb-nav-bar">{links}</div></div>'
-
-
-def section_anchor(anchor_id: str) -> None:
-    """Inject an invisible anchor ``<div>`` for in-page navigation."""
-    st.markdown(
-        f'<div id="{anchor_id}" style="position:relative;top:-70px;'
-        f'visibility:hidden;pointer-events:none"></div>',
-        unsafe_allow_html=True,
-    )
-
-
-def section_divider() -> None:
-    """Render a visual horizontal rule between page sections."""
-    st.markdown('<hr class="mb-section-sep"/>', unsafe_allow_html=True)

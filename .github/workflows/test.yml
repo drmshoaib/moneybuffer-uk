@@ -17,7 +17,7 @@ jobs:
           cache: "pip"
 
       - name: Install project and dev dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,api]"
 
       - name: Lint (ruff)
         run: ruff check .

@@ -172,8 +172,8 @@ def test_improvement_line_returns_string_and_does_not_crash() -> None:
 
 def test_piecewise_score_at_runway_control_points() -> None:
     assert piecewise_score(0.0, _RUNWAY_POINTS) == 0.0
-    assert piecewise_score(1.0, _RUNWAY_POINTS) == 30.0
-    assert piecewise_score(3.0, _RUNWAY_POINTS) == 70.0
+    assert piecewise_score(1.0, _RUNWAY_POINTS) == 25.0
+    assert piecewise_score(3.0, _RUNWAY_POINTS) == 65.0
     assert piecewise_score(6.0, _RUNWAY_POINTS) == 100.0
 
 
@@ -193,8 +193,8 @@ def test_piecewise_score_clips_output_to_0_100() -> None:
 
 
 def test_piecewise_score_interpolates_between_points() -> None:
-    # Midpoint between (1, 30) and (3, 70) should be 50.
-    assert piecewise_score(2.0, _RUNWAY_POINTS) == pytest.approx(50.0)
+    # Midpoint between (1, 25) and (3, 65) should be 45.
+    assert piecewise_score(2.0, _RUNWAY_POINTS) == pytest.approx(45.0)
 
 
 # ---------------------------------------------------------------------------
