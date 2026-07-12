@@ -182,6 +182,8 @@ html, body, [class*="css"] {{
     padding-left: 3rem !important;
     padding-right: 3rem !important;
     max-width: 1240px !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
 }}
 h1, h2, h3 {{ font-family: 'Fraunces', Georgia, serif !important; }}
 a {{ color: var(--mb-teal) !important; }}

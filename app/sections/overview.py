@@ -57,7 +57,20 @@ def render() -> None:
         "Not financial advice — see Learn & Disclosures.",
     )
 
-    st.markdown(ring_hero_html(scored_row), unsafe_allow_html=True)
+    band = str(scored_row["risk_band"])
+    runway = float(scored_row["emergency_runway_months"])
+    surplus = float(scored_row["monthly_surplus"])
+    dsr = float(scored_row["debt_service_ratio"])
+    esr = float(scored_row["essential_spending_ratio"])
+    cashflow_word = "positive" if surplus >= 0 else "negative"
+    narrative = (
+        f"This household's position is currently rated <strong>{band.lower()}</strong>. "
+        f"Emergency savings could cover {runway:.1f} month"
+        f"{'s' if runway != 1 else ''} of essential spending, and monthly cashflow "
+        f"is {cashflow_word} by £{abs(surplus):,.0f} after all commitments. "
+        f"Debt takes up {dsr:.0%} of income, with essentials at {esr:.0%} of spending."
+    )
+    st.markdown(ring_hero_html(scored_row, narrative), unsafe_allow_html=True)
 
     manual_edit = st.checkbox("Edit my numbers", value=False)
     household_row = editable_household(scored_row, manual_edit)
@@ -73,10 +86,6 @@ def render() -> None:
                 st.warning(w)
 
     zone_label("Key indicators")
-    runway = float(scored_row["emergency_runway_months"])
-    surplus = float(scored_row["monthly_surplus"])
-    dsr = float(scored_row["debt_service_ratio"])
-    esr = float(scored_row["essential_spending_ratio"])
     tiles = [
         kpi_tile_html(
             "Emergency runway",
