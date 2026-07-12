@@ -8,7 +8,16 @@ argument, since ``st.Page`` callables cannot accept parameters.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import streamlit as st
+
+# Streamlit Community Cloud installs requirements.txt but does not install this
+# src-layout project itself. Make the local package importable before using it.
+SRC_DIR = Path(__file__).resolve().parents[1] / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 from moneybuffer import __version__
 from moneybuffer.ui import (
