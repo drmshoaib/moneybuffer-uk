@@ -120,12 +120,14 @@ Derived metrics include:
 The score is a weighted 0-100 blend:
 
 ```text
-30% emergency runway
-20% essential spending burden
+32% emergency runway
+22% essential spending burden
 20% debt-service burden
-20% monthly surplus
-10% credit dependency
+18% monthly surplus
+8% credit dependency
 ```
+
+The weights and the control points of each scale are public constants in `score.py` (`SCORE_WEIGHTS`, `RUNWAY_POINTS` and the rest), and `bands.py` holds every threshold the pages, the action plan and the reports use. A ratio against zero income takes the worst value of its scale.
 
 Scores are clipped to `[0, 100]`, and risk bands are:
 
@@ -133,6 +135,8 @@ Scores are clipped to `[0, 100]`, and risk bands are:
 - Watch: 55-74
 - Vulnerable: 35-54
 - Critical: 0-34
+
+A score in the Stable range is held at Watch when the monthly surplus is negative or savings cover less than three months of essential costs (`cap_risk_band`). `band_label` maps the internal names to the wording visitors see: Stable, Fair, Stretched, Under strain.
 
 The scoring rationale is documented in `docs/scoring_rationale.md`.
 
@@ -205,15 +209,20 @@ The module avoids regulated financial advice wording. It uses phrases such as:
 - "it may be sensible to"
 - "official support resources include"
 
-Support links include MoneyHelper, StepChange, Citizens Advice, National Debtline, Action Fraud, FCA ScamSmart, and the FCA Financial Services Register.
+Support links include MoneyHelper, StepChange, Citizens Advice, National Debtline, Report Fraud (which replaced Action Fraud in December 2025), FCA ScamSmart, and the FCA Financial Services Register. `support_links.py` is the only place these and the reporting routes (159, 7726, report@phishing.gov.uk) are written; the page, the action plan and both reports read from it.
+
+Each prompt is triggered by the same sub-score the score uses, so a part graded Weak always has a prompt, and a budget rated Vulnerable or Critical is always shown support.
 
 ### `reporting`
 
-Creates a lightweight educational PDF report using `fpdf2`.
+Creates a PDF summary using `fpdf2` and a plain-text summary.
 
-Key file:
+Key files:
 
 - `pdf_report.py`
+- `text_report.py`
+
+The built-in PDF fonts cover Latin-1 only, so text is reduced to Latin-1 before it is drawn. Pasted text with curly quotes, ellipses or other scripts cannot stop the report from being built.
 
 The report includes the score, risk band, key metrics, action prompts, support links, and scam-risk snapshot where available.
 
@@ -231,25 +240,19 @@ Validation is non-blocking: it highlights potential data quality issues without 
 
 The frontend is built in Streamlit with a custom theme layer.
 
-Key frontend features:
+The page is a single file, `app/streamlit_app.py`, laid out as full-width sections:
 
-- sidebar disclaimer and household selector
-- manual input controls
-- four-tab app layout
-- Plotly charts
-- custom HTML/CSS cards
-- risk gauge
-- support-link cards
-- scam red-flag display
-- text and PDF report download
+- hero and navigation
+- the form, with the result alongside
+- the five parts of the score and a ranked breakdown of spending
+- the stress test, with a Plotly chart of savings over 12 months
+- the scam message check and the reporting routes
+- next steps, support organisations and downloads
+- the method, the assumptions and common questions
 
-The theme helpers live in:
+The result is computed from the form's values in the same run, so there is no lag between an edit and the score. Styles and colours live in `src/moneybuffer/ui/theme.py` and the chart in `src/moneybuffer/ui/charts.py`. The page loads no third-party fonts or scripts.
 
-```text
-src/moneybuffer/ui/theme.py
-```
-
-The design goal is serious, public-interest, and recruiter-demo friendly rather than playful or sales-heavy.
+The design goal is a page a member of the public can use without instruction.
 
 ## 7. Testing Strategy
 

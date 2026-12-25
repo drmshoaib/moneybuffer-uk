@@ -96,7 +96,7 @@ def test_scam_check_endpoint_flags_invoice_redirection() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["risk_score"] > 0
-    assert body["risk_band"] in {"Medium", "High", "Severe"}
+    assert body["risk_band"] != "No known warning signs"
     assert len(body["red_flags"]) >= 1
 
 
@@ -107,7 +107,7 @@ def test_scam_check_endpoint_low_risk_for_ordinary_message() -> None:
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["risk_band"] == "Low"
+    assert body["risk_band"] == "No known warning signs"
 
 
 def test_scam_check_endpoint_rejects_empty_message() -> None:

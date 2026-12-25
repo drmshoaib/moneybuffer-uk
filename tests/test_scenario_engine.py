@@ -295,3 +295,81 @@ def test_no_shock_compound_scenario_returns_similar_score_to_baseline() -> None:
 
     assert summary.loc[0, "stressed_score"] == summary.loc[0, "baseline_score"]
     assert summary.loc[0, "stressed_band"] == summary.loc[0, "baseline_band"]
+
+
+# ---------------------------------------------------------------------------
+# A cost that savings cannot cover is borrowed, not lost
+# ---------------------------------------------------------------------------
+
+
+def test_expense_larger_than_savings_is_borrowed() -> None:
+    baseline = _household(savings_balance=400.0, credit_card_balance=200.0)
+    stressed = apply_unexpected_expense(baseline, amount=1_500.0)
+
+    assert stressed.loc[0, "savings_balance"] == 0
+    assert stressed.loc[0, "unfunded_shortfall"] == 1_100
+    assert stressed.loc[0, "credit_card_balance"] == 1_300
+
+
+def test_expense_within_savings_borrows_nothing() -> None:
+    stressed = apply_unexpected_expense(_household(), amount=1_500.0)
+
+    assert stressed.loc[0, "unfunded_shortfall"] == 0
+    assert stressed.loc[0, "credit_card_balance"] == 200
+
+
+def test_larger_expense_never_scores_better_once_savings_are_gone() -> None:
+    baseline = _household(savings_balance=400.0)
+    scores = [
+        float(
+            calculate_resilience_score(
+                apply_unexpected_expense(baseline, amount=amount)
+            ).loc[0, "resilience_score"]
+        )
+        for amount in (400.0, 1_000.0, 3_000.0)
+    ]
+
+    assert scores[0] > scores[1] > scores[2]
+
+
+def test_income_shock_beyond_savings_records_the_shortfall() -> None:
+    baseline = _household(savings_balance=500.0)
+    stressed = apply_income_shock(baseline, pct_drop=1.0, duration_months=3)
+
+    assert stressed.loc[0, "savings_balance"] == 0
+    assert stressed.loc[0, "unfunded_shortfall"] > 0
+    assert stressed.loc[0, "credit_card_balance"] == pytest.approx(
+        200 + stressed.loc[0, "unfunded_shortfall"]
+    )
+
+
+def test_comparison_reports_the_unfunded_shortfall() -> None:
+    baseline = _household(savings_balance=400.0)
+    stressed = apply_unexpected_expense(baseline, amount=1_500.0)
+
+    comparison = compare_baseline_vs_stress(baseline, stressed)
+
+    assert comparison.loc[0, "unfunded_shortfall"] == 1_100
+
+
+def test_trajectory_tracks_the_shortfall_after_savings_run_out() -> None:
+    household = _household(
+        monthly_income=1_000.0,
+        rent_or_mortgage=900.0,
+        council_tax=100.0,
+        energy_bill=100.0,
+        water_bill=0.0,
+        broadband_phone=0.0,
+        groceries=0.0,
+        transport=0.0,
+        insurance=0.0,
+        subscriptions=0.0,
+        discretionary_spending=0.0,
+        debt_repayments=0.0,
+        savings_balance=250.0,
+    )
+
+    trajectory = simulate_runway_over_time(household.iloc[0], duration_months=5)
+
+    assert list(trajectory["savings_balance"]) == [150, 50, 0, 0, 0]
+    assert list(trajectory["cumulative_shortfall"]) == [0, 0, 50, 150, 250]

@@ -1,6 +1,6 @@
 # Responsible AI Statement — MoneyBuffer UK
 
-**Version:** 0.1.0 | **Status:** MVP prototype | **Last reviewed:** July 2026
+**Version:** 0.2.0 | **Status:** MVP prototype | **Last reviewed:** December 2026
 
 ---
 
@@ -43,13 +43,13 @@ MoneyBuffer UK must not be used for any of the following purposes:
 
 ## 4. Data Policy
 
-**MVP default:** The app uses synthetic, fictional household profiles by default. No real customer data, bank records, or personal financial information is included in the codebase.
+**MVP default:** The app opens on a made-up example budget, and the repository's test and diagnostic data are synthetic. No real customer data, bank records, or personal financial information is included in the codebase.
 
 **User input:** The app accepts manual input of income and spending figures for illustrative simulation. Users should treat these as illustrative budget estimates only.
 
 **Sensitive data:** Users should not enter real bank account details, National Insurance numbers, passwords, bank credentials, or any other sensitive personal or financial identifiers into this app.
 
-**Storage:** The app does not store, transmit, log, or share any user-entered data. No authentication, database connection, or external API call is made. All computation runs locally in the user's browser session via Streamlit.
+**Storage:** Figures and messages are sent from the visitor's browser to the server that runs the app, because Streamlit does its computation on the server. The app does not save them: it has no authentication, no database and no external API call, and its own usage statistics are switched off. The entries last for the visit. An earlier version of this document said that all computation ran in the browser, which was wrong for a hosted Streamlit app.
 
 **Synthetic data reproducibility:** The synthetic household dataset is generated deterministically using a fixed random seed and is intended for educational and demonstration purposes only.
 
@@ -91,11 +91,11 @@ The following design choices reduce potential harm from the limitations above:
 
 - **Explainable score drivers:** The app surfaces the top three sub-score drivers in plain English so users can judge whether the explanation reflects their actual circumstances.
 - **Synthetic household archetypes:** The six household profiles include an Irregular Income Worker and a Low Savings Renter to illustrate that the model handles a range of situations, not only stable full-time employment.
-- **Clear disclaimers:** Every tab in the app includes an explicit disclaimer that outputs are educational and not regulated advice.
+- **Clear disclaimers:** The result, the questions section and the footer state that outputs are educational and not regulated advice.
 - **No lending or credit decision use:** The app explicitly prohibits use in regulated decisions (see Section 3).
 - **Educational action plan:** All recommended actions use cautious language ("consider", "you may want to") and signpost free public resources rather than financial products.
-- **Support links:** The action plan includes links to MoneyHelper, StepChange, Citizens Advice, National Debtline, Action Fraud, and the FCA ScamSmart checker.
-- **No data retention:** The app stores nothing outside the browser session, reducing privacy risk from sensitive input.
+- **Support links:** The action plan includes links to MoneyHelper, StepChange, Citizens Advice, National Debtline, Report Fraud, and the FCA ScamSmart checker. A budget rated Vulnerable or Critical is always shown support.
+- **No data retention:** The app saves nothing beyond the visit, reducing privacy risk from sensitive input.
 
 ---
 
@@ -107,11 +107,11 @@ The scam checker uses a transparent, rule-based approach. Users should be aware 
 
 **False negatives:** Sophisticated or novel scam messages may not match the current rule set. The checker does not detect context, tone, or social engineering that does not use the specific phrases in the rule library. New scam patterns not present in the rule library will not be detected.
 
-**Measured evidence (July 2026):** These are not hypothetical concerns. [`docs/scam_checker_validation.md`](docs/scam_checker_validation.md) scores the rule engine against 38 independently hand-authored messages (18 scam, 20 legitimate, phrased separately from the synthetic training generator) and finds **22% recall** on scam messages and a **10% false-positive rate** on legitimate ones. The rule engine relies heavily on near-exact phrase matching, so realistically paraphrased scam messages are frequently missed, and ordinary messages that happen to mention "bank transfer" can be flagged. This confirms the checker should be treated as an illustrative early-warning prompt, not a reliable detector, and is tracked as a priority area for improvement in Section 9.
+**Measured evidence (December 2026):** [`docs/scam_checker_validation.md`](docs/scam_checker_validation.md) records two measurements. In July 2026 the rule engine flagged 4 of 18 scams in a 38-message set and labelled 11 of them "Low". The rules were rewritten in December 2026. On that same set, which was in view during the rewrite, they now flag 18 of 18 scams and none of 20 ordinary messages. On a separate held-out set of 30 messages, written without sight of the rules, they flag 13 of 15 scams and 1 of 15 ordinary messages. The sets are small, so the checker should still be treated as an early-warning prompt and not as a reliable detector. A message that matches no rule is reported as "No known warning signs", never as safe.
 
-**ML classifier (if present):** An optional TF-IDF logistic regression classifier is included as a proof-of-concept only. It is trained on a small number of synthetic examples and has not been validated against a representative real-world scam corpus. Its probability outputs and category predictions should not be treated as reliable indicators. The classifier is explicitly labelled experimental in the app interface.
+**ML classifier (if present):** An optional TF-IDF logistic regression classifier is included as a proof-of-concept only. It is trained on a small number of synthetic examples and has not been validated against a representative real-world scam corpus. Its probability outputs and category predictions should not be treated as reliable indicators. The classifier is not shown on the page; it remains in the package for the training script and its tests.
 
-**Official channels:** Suspected fraud should always be reported through official channels — Action Fraud (actionfraud.police.uk), the user's bank fraud team, or the FCA ScamSmart checker (fca.org.uk/scamsmart). The MoneyBuffer UK scam checker is not a substitute for these services.
+**Official channels:** Suspected fraud should always be reported through official channels: Report Fraud (reportfraud.police.uk or 0300 123 2040, which replaced Action Fraud in December 2025; Police Scotland on 101 in Scotland), the user's bank fraud team (159 connects to most UK banks), or the FCA ScamSmart checker (fca.org.uk/scamsmart). The MoneyBuffer UK scam checker is not a substitute for these services.
 
 ---
 
@@ -137,7 +137,7 @@ The following improvements are planned to address the limitations described abov
 |---|---|
 | Score calibration | **Partially done (July 2026)** — control-point breakpoints and weights are now anchored to specific FCA Financial Lives 2024 and ONS Family Spending figures (see [docs/scoring_rationale.md](docs/scoring_rationale.md)); archetype-level income-decile calibration is still outstanding |
 | Fairness diagnostics | **Done (July 2026)** — per-archetype score distribution and risk-band mix, compared against the FCA's ~25% low-resilience prevalence, is in [docs/fairness_diagnostics.md](docs/fairness_diagnostics.md) |
-| Scam checker validation | **Done (July 2026)** — an independent, hand-authored validation set and measured precision/recall/false-positive rate is in [docs/scam_checker_validation.md](docs/scam_checker_validation.md). Recall is low (22%); improving rule-pattern coverage and/or the ML layer is now a priority follow-up |
+| Scam checker validation | **Done (July and December 2026)** — measured against an in-sample set and a held-out set in [docs/scam_checker_validation.md](docs/scam_checker_validation.md). The rules were rewritten in December 2026; a larger held-out set is the next step |
 | Score sensitivity analysis | Publish a sensitivity table showing how score changes when each sub-score weight is varied ±10 percentage points |
 | User testing | Conduct structured user testing with target groups including renters, irregular-income workers, and people with caring responsibilities |
 | Accessibility review | Review the Streamlit interface against WCAG 2.1 AA guidelines |

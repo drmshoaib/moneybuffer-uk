@@ -90,14 +90,14 @@ def validate_household_inputs(row: pd.Series) -> list[str]:
 
     if income == 0:
         warnings.append(
-            "Monthly income is zero. Ratio-based metrics such as the debt service "
-            "ratio and essential spending ratio will not be meaningful."
+            "Monthly income is zero, so every cost-to-income ratio takes its worst "
+            "value. Enter an income for a score that reflects your position."
         )
 
     if income > 0 and essential_spending > income:
         warnings.append(
-            f"Essential spending (GBP {essential_spending:,.0f}) exceeds monthly "
-            f"income (GBP {income:,.0f}). This implies a deficit on essential costs "
+            f"Essential spending (£{essential_spending:,.0f}) exceeds monthly "
+            f"income (£{income:,.0f}). This implies a deficit on essential costs "
             "alone, before discretionary spending or debt repayments are counted."
         )
 
@@ -117,7 +117,7 @@ def validate_household_inputs(row: pd.Series) -> list[str]:
     if monthly_surplus < 0:
         warnings.append(
             f"Current inputs imply a negative monthly cashflow of approximately "
-            f"GBP {abs(monthly_surplus):,.0f}. Total spending and commitments "
+            f"£{abs(monthly_surplus):,.0f}. Total spending and commitments "
             "exceed income in this scenario."
         )
 

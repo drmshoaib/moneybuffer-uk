@@ -3,8 +3,33 @@
 from __future__ import annotations
 
 import math
+from typing import TypedDict
 
+import numpy as np
 import pandas as pd
+
+from moneybuffer.resilience.bands import (
+    BAND_THRESHOLDS,
+    RUNWAY_MINIMUM_MONTHS,
+    band_label,
+    part_status,
+)
+from moneybuffer.resilience.score import RUNWAY_POINTS, SCORE_WEIGHTS
+
+
+class ScorePart(TypedDict):
+    """One of the five parts of the score, described for a reader."""
+
+    key: str
+    label: str
+    measure: str
+    sub_score: float
+    status: str
+    weight: float
+    points: float
+    max_points: float
+    meaning: str
+    scale: str
 
 
 def _number(row: pd.Series, key: str, default: float = 0.0) -> float:
@@ -16,120 +41,196 @@ def _number(row: pd.Series, key: str, default: float = 0.0) -> float:
     return number if math.isfinite(number) else default
 
 
-def _score_gap(row: pd.Series, score_key: str, fallback: float) -> float:
-    sub_score = _number(row, score_key, fallback)
-    return max(0.0, 100.0 - sub_score)
+def _share_of_income(row: pd.Series, ratio_key: str) -> str:
+    if _number(row, "monthly_income") <= 0:
+        return "no income entered"
+    return f"{_number(row, ratio_key):.0%} of income"
+
+
+def _runway_measure(row: pd.Series) -> str:
+    if _number(row, "essential_spending") <= 0:
+        return "no essential costs entered"
+    months = _number(row, "emergency_runway_months")
+    if months >= 24:
+        return "more than 2 years of essential costs"
+    return f"{months:.1f} months of essential costs"
+
+
+def _surplus_measure(row: pd.Series) -> str:
+    surplus = _number(row, "monthly_surplus")
+    if surplus < 0:
+        return f"£{abs(surplus):,.0f} short each month"
+    return f"£{surplus:,.0f} left each month"
+
+
+def _credit_measure(row: pd.Series) -> str:
+    balance = _number(row, "overdraft_balance") + _number(row, "credit_card_balance")
+    if balance <= 0:
+        return "no overdraft or card balance"
+    if _number(row, "monthly_income") <= 0:
+        return f"£{balance:,.0f} owed, with no income entered"
+    ratio = _number(row, "credit_dependency_ratio")
+    return f"£{balance:,.0f} owed, {ratio:.0%} of a month's income"
+
+
+_PARTS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "emergency_runway_score",
+        "Emergency savings",
+        "How long savings would cover essential costs if income stopped.",
+        "Full marks from 6 months. MoneyHelper suggests at least 3.",
+    ),
+    (
+        "essential_spending_score",
+        "Essential costs",
+        "The share of income that goes on housing, bills, food and transport.",
+        "Full marks at 45% of income or less, none at 90%.",
+    ),
+    (
+        "debt_service_score",
+        "Debt repayments",
+        "The share of income committed to repaying loans and cards.",
+        "Full marks at 10% of income or less, none at 50%.",
+    ),
+    (
+        "surplus_score",
+        "Money left over",
+        "What remains each month after all spending and repayments.",
+        "Full marks when 20% of income is left, none when 10% short.",
+    ),
+    (
+        "credit_dependency_score",
+        "Overdraft and cards",
+        "Short-term borrowing compared with a month's income.",
+        "Full marks with no balance, none at a full month's income.",
+    ),
+)
+
+
+def describe_score_parts(row: pd.Series) -> list[ScorePart]:
+    """Describe the five parts of the score in the order they are weighted."""
+
+    measures = {
+        "emergency_runway_score": _runway_measure(row),
+        "essential_spending_score": _share_of_income(row, "essential_spending_ratio"),
+        "debt_service_score": _share_of_income(row, "debt_service_ratio"),
+        "surplus_score": _surplus_measure(row),
+        "credit_dependency_score": _credit_measure(row),
+    }
+    parts: list[ScorePart] = []
+    for key, label, meaning, scale in _PARTS:
+        sub_score = _number(row, key)
+        weight = SCORE_WEIGHTS[key]
+        parts.append(
+            {
+                "key": key,
+                "label": label,
+                "measure": measures[key],
+                "sub_score": sub_score,
+                "status": part_status(sub_score),
+                "weight": weight,
+                "points": weight * sub_score,
+                "max_points": weight * 100.0,
+                "meaning": meaning,
+                "scale": scale,
+            }
+        )
+    return parts
 
 
 def explain_score(row: pd.Series) -> list[str]:
-    """Return the top three score explanations using calculated values."""
+    """Return a sentence for each of the three parts that cost the most points."""
 
-    emergency_runway_months = _number(row, "emergency_runway_months")
-    debt_service_ratio = _number(row, "debt_service_ratio")
-    essential_spending_ratio = _number(row, "essential_spending_ratio")
-    monthly_surplus = _number(row, "monthly_surplus")
-    credit_dependency_ratio = _number(row, "credit_dependency_ratio")
-
-    explanations: list[tuple[float, str]] = [
-        (
-            _score_gap(row, "emergency_runway_score", 0),
-            "Your emergency savings cover about "
-            f"{emergency_runway_months:.1f} months of essential spending. A lower "
-            "buffer means an income disruption or large bill could affect your "
-            "ability to keep up with essentials. Try the Income Drop or Unexpected "
-            "Expense simulator to see the impact.",
-        ),
-        (
-            _score_gap(row, "debt_service_score", 0),
-            "Debt repayments are approximately "
-            f"{debt_service_ratio:.0%} of monthly income. Higher debt commitments "
-            "reduce flexibility if bills rise or income falls. Consider reviewing "
-            "the Bill Shock Simulator to see how extra commitments affect the score.",
-        ),
-        (
-            _score_gap(row, "essential_spending_score", 0),
-            "Essential spending is approximately "
-            f"{essential_spending_ratio:.0%} of income. This leaves less room to "
-            "absorb unexpected costs. Try the Rent/mortgage increase or Energy "
-            "bill increase simulator to explore pressure points.",
-        ),
-        (
-            _score_gap(row, "surplus_score", 0),
-            "Your estimated monthly surplus is "
-            f"£{monthly_surplus:,.0f}. A negative or very small surplus means "
-            "your savings may fall over time. It may be sensible to review the "
-            "Action Plan for practical educational prompts.",
-        ),
-        (
-            _score_gap(row, "credit_dependency_score", 0),
-            "Overdraft and credit-card balances are approximately "
-            f"{credit_dependency_ratio:.0%} of monthly income. Reliance on "
-            "short-term credit can increase vulnerability if income falls. Try "
-            "the Income Drop simulator to see how this could affect resilience.",
-        ),
-    ]
-
+    parts = sorted(
+        describe_score_parts(row),
+        key=lambda part: part["max_points"] - part["points"],
+        reverse=True,
+    )
     return [
-        explanation
-        for _, explanation in sorted(
-            explanations,
-            key=lambda item: item[0],
-            reverse=True,
-        )[:3]
+        f"{part['label']}: {part['measure']}. {part['meaning']} {part['scale']}"
+        for part in parts[:3]
     ]
 
 
 def _next_band_threshold(score: float) -> tuple[str, float] | None:
-    if score < 35:
-        return ("Vulnerable", 35)
-    if score < 55:
-        return ("Watch", 55)
-    if score < 75:
-        return ("Stable", 75)
+    for name, minimum in reversed(BAND_THRESHOLDS[:-1]):
+        if score < minimum:
+            return (name, minimum)
     return None
 
 
+def _round_up(amount: float, step: float = 50.0) -> float:
+    return math.ceil(amount / step) * step
+
+
+def _savings_needed_for(
+    row: pd.Series, target_score: float, floor_months: float
+) -> float | None:
+    """Return the extra savings that lift the score to a target, other parts unchanged.
+
+    Returns ``None`` when savings alone cannot do it.
+    """
+
+    essential_spending = _number(row, "essential_spending")
+    if essential_spending <= 0:
+        return None
+    weight = SCORE_WEIGHTS["emergency_runway_score"]
+    current = _number(row, "emergency_runway_score")
+    needed_part_score = (
+        current + (target_score - _number(row, "resilience_score")) / weight
+    )
+    if needed_part_score > 100:
+        return None
+    months = [point[0] for point in RUNWAY_POINTS]
+    scores = [point[1] for point in RUNWAY_POINTS]
+    target_months = max(
+        float(np.interp(needed_part_score, scores, months)), floor_months
+    )
+    extra = target_months * essential_spending - _number(row, "savings_balance")
+    return max(0.0, extra)
+
+
 def estimate_improvement_to_next_band(row: pd.Series) -> str:
-    """Return an illustrative improvement statement for the next score band."""
+    """Say what would lift the rating to the next band, all else unchanged."""
 
     score = _number(row, "resilience_score")
-    next_band = _next_band_threshold(score)
     monthly_surplus = _number(row, "monthly_surplus")
     essential_spending = _number(row, "essential_spending")
-    emergency_runway_score = _number(row, "emergency_runway_score")
+    savings = _number(row, "savings_balance")
 
-    if next_band is None:
+    if monthly_surplus < 0:
         return (
-            "Illustrative: this household is already in the highest band. "
-            "Maintaining savings, positive cashflow, and manageable commitments "
-            "could help preserve the score."
+            "Spending is about "
+            f"£{abs(monthly_surplus):,.0f} a month more than income. Closing that "
+            "gap, by spending less or bringing in more, is what would lift this "
+            "rating most."
+        )
+
+    next_band = _next_band_threshold(score)
+    if next_band is None:
+        if str(row.get("band_cap_reason", "")):
+            to_minimum = max(0.0, RUNWAY_MINIMUM_MONTHS * essential_spending - savings)
+            return (
+                f"About £{_round_up(to_minimum):,.0f} more in savings would cover "
+                "three months of essential costs and lift the rating to Stable."
+            )
+        return (
+            "This budget is already in the highest band. Keeping the savings, "
+            "the monthly surplus and the low commitments would hold it there."
         )
 
     band_name, threshold = next_band
-    score_gap = max(0.0, threshold - score)
-
-    if monthly_surplus < 0:
-        commitment_reduction = abs(monthly_surplus)
+    floor_months = RUNWAY_MINIMUM_MONTHS if band_name == "Stable" else 0.0
+    needed = _savings_needed_for(row, threshold, floor_months)
+    if needed is not None and needed > 0:
         return (
-            "Illustrative: reducing monthly commitments or increasing income by "
-            f"about £{commitment_reduction:,.0f} could remove the estimated "
-            f"cashflow shortfall and may move the household closer to the "
-            f"{band_name} band."
+            f"With everything else unchanged, about £{_round_up(needed):,.0f} more "
+            f"in savings would lift the rating to {band_label(band_name)}."
         )
 
-    if essential_spending > 0 and emergency_runway_score < 100:
-        runway_score_points = min(100 - emergency_runway_score, score_gap / 0.32)
-        extra_runway_months = max(0.0, runway_score_points / 100 * 6)
-        savings_increase = extra_runway_months * essential_spending
-        return (
-            "Illustrative: increasing savings by about "
-            f"£{savings_increase:,.0f} could improve emergency runway and may "
-            f"move the household closer to the {band_name} band."
-        )
-
-    commitment_reduction = max(50.0, score_gap * 25)
+    weakest = min(describe_score_parts(row), key=lambda part: part["sub_score"])
     return (
-        "Illustrative: reducing monthly commitments by about "
-        f"£{commitment_reduction:,.0f} could improve the score meaningfully and "
-        f"may move the household closer to the {band_name} band."
+        f"Savings alone would not lift the rating to {band_label(band_name)}. "
+        f"The weakest part of this budget is {weakest['label'].lower()}: "
+        f"{weakest['measure']}."
     )

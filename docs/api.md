@@ -33,7 +33,7 @@ curl http://127.0.0.1:8000/health
 ```
 
 ```json
-{"status": "ok", "version": "0.1.0"}
+{"status": "ok", "version": "0.2.0"}
 ```
 
 ### `POST /score`
@@ -52,7 +52,7 @@ curl -X POST http://127.0.0.1:8000/score \
   }'
 ```
 
-Returns the resilience score, risk band, the five sub-scores, the derived features (essential spending ratio, debt service ratio, emergency runway months, etc.), the plain-English explanations, an improvement hint, and any input-validation warnings — the same information shown in the Streamlit app's "Financial Health Check" tab.
+Returns the resilience score, risk band, the five sub-scores, the derived features (essential spending ratio, debt service ratio, emergency runway months, etc.), the plain-English explanations, an improvement hint, and any input-validation warnings — the same information the Streamlit page shows beside the form.
 
 A value outside a field's expected bounds (e.g. a negative income, or an income above the £20,000/month cap) returns `422 Unprocessable Entity` with details of which field failed, rather than silently clipping — unlike the CSV upload path in the Streamlit app, which clips and warns instead of rejecting, since a REST client is expected to fix and resend a request.
 
@@ -66,9 +66,9 @@ curl -X POST http://127.0.0.1:8000/scam-check \
   -d '{"message": "We have new bank details, pay this account instead."}'
 ```
 
-Returns the risk score, risk band, most likely scam type, the specific red flags matched, and a recommended action — the same output shown in the Streamlit app's "Scam Checker" tab.
+Returns the risk score, risk band, most likely scam type, the specific red flags matched, and a recommended action — the same output as the page's scam message check. The risk band is one of "No known warning signs", "Some warning signs", "Several warning signs" and "Strong warning signs".
 
-**Before relying on this for anything beyond a demo:** see [docs/scam_checker_validation.md](scam_checker_validation.md) for measured recall/precision against an independent validation set. Recall is low (22%) — the rule engine misses realistically-paraphrased scam messages far more often than it catches them.
+**Before relying on this for anything beyond a demo:** see [docs/scam_checker_validation.md](scam_checker_validation.md) for measured recall/precision against an independent validation set. On a held-out set of 30 messages the December 2026 rules raised a warning on 13 of 15 scams and 1 of 15 ordinary messages. A message that matches no rule is returned with `matched_any: false`, which is not evidence that it is genuine.
 
 ## Testing
 
