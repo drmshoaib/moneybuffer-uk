@@ -110,6 +110,8 @@ class ScamCheckResponse(BaseModel):
     scam_type: str
     red_flags: list[dict[str, Any]]
     recommended_action: str
+    matched_any: bool
+    checks_run: int
 
 
 @app.get("/health")

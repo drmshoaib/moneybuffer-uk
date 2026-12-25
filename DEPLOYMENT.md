@@ -1,6 +1,6 @@
 # Deploying MoneyBuffer UK on Streamlit Community Cloud
 
-MoneyBuffer UK is ready to run on Streamlit Community Cloud without API keys, secrets, or external data services. The app uses synthetic data by default and creates lightweight demo CSV files if they are missing.
+MoneyBuffer UK is ready to run on Streamlit Community Cloud without API keys, secrets, or external data services. The app opens on an example budget and reads no data files at start-up.
 
 ## 1. Push to GitHub
 
@@ -34,15 +34,14 @@ app/streamlit_app.py
 
 After deployment, open the Streamlit app URL and check:
 
-- the sidebar displays the MoneyBuffer UK disclaimer
-- the demo household selector works
-- the four tabs load: Financial Health Check, Bill Shock Simulator, Scam Checker, and Action Plan
-- the Scam Checker runs without needing any API key
-- the Action Plan report download works
+- the page opens on the hero, with the navigation links below the Community Cloud toolbar and clickable
+- the form shows an example budget and the score updates when a figure is changed
+- the stress test presets change the comparison and the chart
+- the message check runs on one of the examples without any API key
+- the PDF and text downloads work
 
 ## 4. Data and Secrets
 
-No secrets are required. The MVP uses synthetic data only.
+No secrets are required. The repository contains synthetic data only, used by the tests and the diagnostics scripts.
 
-If `data/synthetic/households.csv` or `data/synthetic/scam_messages.csv` is missing, the app generates deterministic synthetic demo data at startup. These files are fictional and do not contain real personal data.
-
+Figures and messages entered on the page are processed on the server for that visit. The app does not save them.

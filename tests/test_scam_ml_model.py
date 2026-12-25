@@ -44,7 +44,7 @@ def test_rule_based_result_is_returned_without_ml_dependency(monkeypatch) -> Non
     )
 
     assert result["risk_score"] > 0
-    assert result["risk_band"] in {"Medium", "High", "Severe"}
+    assert result["risk_band"] != "No known warning signs"
     assert result["red_flags"]
 
 

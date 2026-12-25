@@ -161,9 +161,10 @@ def test_scam_risk_score_is_capped_and_empty_message_is_low_risk() -> None:
     empty_result = calculate_scam_risk_score("")
 
     assert severe_result["risk_score"] == 100
-    assert severe_result["risk_band"] == "Severe"
+    assert severe_result["risk_band"] == "Strong warning signs"
     assert empty_result["risk_score"] == 0
-    assert empty_result["risk_band"] == "Low"
+    assert empty_result["risk_band"] == "No known warning signs"
+    assert empty_result["matched_any"] is False
 
 
 def test_action_plan_public_wording_is_cautious_not_directive() -> None:
@@ -176,7 +177,7 @@ def test_action_plan_public_wording_is_cautious_not_directive() -> None:
             "credit_dependency_ratio": 0.7,
         }
     )
-    scam_result = {"risk_band": "Severe"}
+    scam_result = {"risk_band": "Strong warning signs"}
 
     plan = generate_combined_action_plan(row, scam_result)
     public_text = " ".join(

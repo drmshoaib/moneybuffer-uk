@@ -1,21 +1,46 @@
-"""Regression test for the scam checker against the independent validation set.
+"""Regression test for the scam checker against the 38-message validation set.
 
-See docs/scam_checker_validation.md for the full methodology and findings.
-The bar asserted here is the *measured baseline* (recall is genuinely low),
-not an aspirational target — this test exists to catch regressions in either
-direction, not to claim the checker is more accurate than it is.
+IN-SAMPLE. The rules in ``scams/rules.py`` were rewritten with this set in
+view, so the figures below show that the rules cover these messages. They do
+not estimate accuracy on messages the rules have never seen. For that, see
+``tests/test_scam_unseen.py``.
+
+Measured on this set after the rewrite: 18 of 18 scams show a warning (14
+"Strong", 4 "Several"), 0 of 18 scams score 0, and 0 of 20 ordinary messages
+show any warning. Before the rewrite: 4 of 18 scams flagged, 11 of 18 scored
+0 and were labelled "Low", and 2 of 20 ordinary messages were flagged.
+
+A message counts as flagged when at least one rule fired, that is when its
+band is anything other than "No known warning signs".
 """
 
 from __future__ import annotations
 
-from moneybuffer.scams.classifier import calculate_scam_risk_score
+from typing import Any
+
+from moneybuffer.scams.classifier import (
+    NOT_RECOGNISED_TYPE,
+    RISK_BANDS,
+    calculate_scam_risk_score,
+)
 from moneybuffer.scams.validation_set import VALIDATION_MESSAGES
 
-FLAGGED_BANDS = {"Medium", "High", "Severe"}
+FLAGGED_BANDS = set(RISK_BANDS[1:])
+UPPER_BANDS = set(RISK_BANDS[2:])
+
+# Floors and ceilings sit a little inside the measured in-sample figures so
+# that one incidental rule change does not fail the suite.
+MIN_SCAM_RECALL = 0.85
+MIN_SCAM_UPPER_BAND_RATE = 0.75
+MAX_FALSE_POSITIVE_RATE = 0.10
 
 
-def _score(message: str) -> str:
-    return str(calculate_scam_risk_score(message)["risk_band"])
+def _results(is_scam: bool) -> list[dict[str, Any]]:
+    return [
+        calculate_scam_risk_score(message)
+        for message, label, _ in VALIDATION_MESSAGES
+        if label is is_scam
+    ]
 
 
 def test_validation_set_has_both_classes() -> None:
@@ -25,41 +50,49 @@ def test_validation_set_has_both_classes() -> None:
     assert legit_count >= 15
 
 
-def test_recall_matches_measured_baseline() -> None:
-    scam_messages = [m for m, is_scam, _ in VALIDATION_MESSAGES if is_scam]
-    flagged = sum(1 for m in scam_messages if _score(m) in FLAGGED_BANDS)
-    recall = flagged / len(scam_messages)
+def test_scam_recall_on_validation_set() -> None:
+    results = _results(is_scam=True)
+    flagged = sum(1 for result in results if result["risk_band"] in FLAGGED_BANDS)
+    recall = flagged / len(results)
 
-    # Measured baseline is ~22%. Allow a little headroom either side so a
-    # single incidental rule tweak doesn't flake the suite, but a large drop
-    # (regression) or a large unexplained jump (likely overfit to this exact
-    # set) should be investigated and docs/scam_checker_validation.md updated.
-    assert 0.15 <= recall <= 0.60, (
-        f"Recall {recall:.2%} moved well outside the documented baseline "
-        "(~22%) — update docs/scam_checker_validation.md if this is an "
-        "intentional rule change."
+    assert recall >= MIN_SCAM_RECALL, (
+        f"In-sample recall fell to {recall:.0%} ({flagged}/{len(results)}). "
+        "It was 100% when the rules were written."
     )
 
 
-def test_false_positive_rate_matches_measured_baseline() -> None:
-    legit_messages = [m for m, is_scam, _ in VALIDATION_MESSAGES if not is_scam]
-    flagged = sum(1 for m in legit_messages if _score(m) in FLAGGED_BANDS)
-    false_positive_rate = flagged / len(legit_messages)
+def test_most_scams_reach_the_upper_bands() -> None:
+    results = _results(is_scam=True)
+    upper = sum(1 for result in results if result["risk_band"] in UPPER_BANDS)
 
-    assert false_positive_rate <= 0.25, (
-        f"False-positive rate {false_positive_rate:.2%} exceeds the "
-        "documented baseline (~10%) by a wide margin — investigate before "
-        "shipping."
+    assert upper / len(results) >= MIN_SCAM_UPPER_BAND_RATE
+
+
+def test_false_positive_rate_on_validation_set() -> None:
+    results = _results(is_scam=False)
+    flagged = sum(1 for result in results if result["risk_band"] in FLAGGED_BANDS)
+    false_positive_rate = flagged / len(results)
+
+    assert false_positive_rate <= MAX_FALSE_POSITIVE_RATE, (
+        f"{flagged}/{len(results)} ordinary messages now show a warning. "
+        "It was 0 when the rules were written."
     )
 
 
-def test_no_scam_message_is_scored_as_high_confidence_legitimate() -> None:
-    """Sanity check: scam messages should never receive a risk_score of 0
-    silently mislabelled as clearly safe with no red flags recorded at all
-    for every category — a total blank slate across the whole set would
-    indicate the rule engine failed to load rather than a coverage gap."""
-    scam_messages = [m for m, is_scam, _ in VALIDATION_MESSAGES if is_scam]
-    any_flag_detected = any(
-        calculate_scam_risk_score(m)["red_flags"] for m in scam_messages
-    )
-    assert any_flag_detected
+def test_a_zero_score_is_never_presented_as_reassurance() -> None:
+    """Whatever the label, a message that matched nothing must say only that
+    nothing on the list matched."""
+
+    for message, _, _ in VALIDATION_MESSAGES:
+        result = calculate_scam_risk_score(message)
+        assert result["risk_band"] in RISK_BANDS
+
+        if result["risk_score"] == 0:
+            assert result["matched_any"] is False
+            assert result["risk_band"] == "No known warning signs"
+            assert result["scam_type"] == NOT_RECOGNISED_TYPE
+            assert "not evidence" in result["recommended_action"]
+        else:
+            assert result["matched_any"] is True
+            assert result["risk_band"] in FLAGGED_BANDS
+            assert result["red_flags"]

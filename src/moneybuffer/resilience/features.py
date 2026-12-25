@@ -28,19 +28,28 @@ REQUIRED_RESILIENCE_FIELDS = [
 ]
 
 
-def _safe_ratio(numerator: pd.Series, denominator: pd.Series) -> pd.Series:
-    """Return numerator / denominator without raising on zero income rows."""
+# A ratio is held within this bound so that every output stays finite. It is far
+# beyond the last point of every scoring curve, so it never changes a score.
+RATIO_CEILING = 99.0
 
-    numerator_values = numerator.astype(float)
-    denominator_values = denominator.astype(float)
+
+def _safe_ratio(numerator: pd.Series, denominator: pd.Series) -> pd.Series:
+    """Return numerator / denominator, with a defined answer when the base is zero.
+
+    A cost measured against no income is unbounded, so a positive numerator over
+    a zero (or negative) denominator takes ``RATIO_CEILING`` and a negative one
+    its negative. Zero over zero is zero. Returning zero for every such case, as
+    an earlier version did, made a household with no income look as if it had
+    no costs.
+    """
+
+    numerator_values = numerator.astype(float).to_numpy()
+    denominator_values = denominator.astype(float).to_numpy()
+    has_base = denominator_values > 0
+    ratio = np.sign(numerator_values) * RATIO_CEILING
+    np.divide(numerator_values, denominator_values, out=ratio, where=has_base)
     return pd.Series(
-        np.divide(
-            numerator_values,
-            denominator_values,
-            out=np.zeros(len(numerator_values), dtype=float),
-            where=denominator_values.to_numpy() != 0,
-        ),
-        index=numerator.index,
+        np.clip(ratio, -RATIO_CEILING, RATIO_CEILING), index=numerator.index
     )
 
 

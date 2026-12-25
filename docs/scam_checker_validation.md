@@ -10,37 +10,40 @@ This document records the measured precision/recall of the rule-based scam check
 
 ## Method
 
-A message is counted as "flagged" if `calculate_scam_risk_score()` returns a risk band above "Low" (i.e. a score above 20), matching the band cut-offs already used in the app. Reproduce with:
+A message is counted as "flagged" when at least one rule fires, that is when `calculate_scam_risk_score()` returns any band other than "No known warning signs". Reproduce the 38-message figures with:
 
 ```bash
 python scripts/scam_checker_validation.py
 ```
 
-## Results (38 messages: 18 scam, 20 legitimate)
+## The December 2026 rework
 
-| Metric | Value |
-|---|---:|
-| Recall (scam messages correctly flagged) | **22.2%** (4 / 18) |
-| Precision (flagged messages that were actually scams) | 66.7% (4 / 6) |
-| False-positive rate (legitimate messages flagged) | 10.0% (2 / 20) |
-| F1 score | 0.333 |
+The first measurement on this set, in July 2026, found that the rule engine flagged 4 of 18 scams (22% recall), scored 11 of the 18 at zero and labelled them "Low", and flagged 2 of 20 ordinary messages. The cause was near-exact phrase matching: a message that said the same thing in other words passed through.
+
+The rules were rewritten in December 2026. Matching now runs on normalised text with word boundaries, and a warning is raised by a combination of signals (who the sender claims to be, what is asked for, how payment is to be made, what pressure is applied) in place of a single phrase. The rule set covers the common UK families: family impersonation, bank and police impersonation, passcode requests, account suspension, official refunds and fines, delivery fees, toll and parking charges, investment and crypto, romance, tech support, marketplace and rental, job and task offers, advance-fee loans, prizes, gift-card payment and invoice redirection.
+
+The bands were renamed so that the lowest one cannot be read as a clean bill of health: "No known warning signs", "Some warning signs", "Several warning signs" and "Strong warning signs". A message that matches nothing is reported as "Not recognised", with a statement that this is not evidence the message is genuine.
+
+## Results
+
+Two sets are reported, and they answer different questions.
+
+| Set | Scams flagged | Scams scoring 0 | Ordinary messages flagged |
+|---|---:|---:|---:|
+| 38-message set, July 2026 rules | 4 / 18 | 11 / 18 | 2 / 20 |
+| 38-message set, December 2026 rules (in-sample) | 18 / 18 | 0 / 18 | 0 / 20 |
+| 30-message unseen set, December 2026 rules (held out) | 13 / 15 | 2 / 15 | 1 / 15 |
+
+**The 38-message figures are in-sample.** The new rules were written with this set in view, so 18 of 18 shows that the rules cover these messages. It is not an estimate of accuracy on new messages.
+
+**The 30-message figures are held out.** The messages in [`tests/test_scam_unseen.py`](../tests/test_scam_unseen.py) were written from a short brief by a separate author who had not seen the rules, and were run once after the rules were final. The three errors were a romance message about wages held up by customs paperwork, a lottery win asking for personal details by email, and an ordinary message about winning an office raffle, which was flagged. Two small rule changes were made afterwards for reasons unrelated to that set (a phrase removed from the bank context list, and two phrasings added to the invoice rule); the held-out results were re-run and did not change.
 
 ## Interpretation
 
-**Recall is low, and this is a genuine finding, not a test artefact.** The rule engine matches on near-exact phrases (e.g. `"guaranteed returns"`, `"new bank details"`). Real scam messages — and the independently-phrased ones in this validation set — vary their wording constantly. 14 of 18 scam messages in the validation set were missed entirely (scored "Low" risk), including messages that clearly describe bank impersonation, HMRC refund scams, delivery scams, investment scams, romance scams, and job scams, just phrased differently from the rule library's specific keyword list. This directly confirms the disclaimer already shown in the app ("this tool may flag legitimate messages and may miss real scams") with concrete numbers rather than only a qualitative caveat.
+On messages it has not seen, the checker raised a warning on 13 of 15 scams and on 1 of 15 ordinary messages. With 15 messages in each class, one message is worth about 7 percentage points, so these rates carry wide uncertainty and should be read as directional.
 
-**The two false positives share a specific pattern.** Both flagged legitimate messages ("Can you send your half for the takeaway... bank transfer is fine" and "Sent you a little something by bank transfer") were flagged solely because they mention "bank transfer" in an entirely ordinary context — the `risky_payment_method` rule does not distinguish "transfer money between friends" from "transfer money to a stranger under pressure." Both scored exactly 38 (Medium band).
-
-**This is not a reason to remove the disclaimer or hide the checker** — the recommended action text and the app's disclaimers already frame this as an illustrative early-warning prompt, not a guaranteed detector, and this validation now provides the evidence behind that framing.
-
-## Follow-up (not implemented in this pass)
-
-Deliberately out of scope here, to avoid overfitting improvements to this exact 38-message set rather than genuinely improving generalisation:
-
-- Broadening rule patterns to catch common paraphrases (e.g. "verify your login", "confirm your account details") would likely improve recall, but should be validated against a *further, separate* held-out set to confirm it isn't just fitting to these specific examples.
-- The `risky_payment_method` rule could require a second, independent cue (e.g. urgency or a stranger/off-platform context) before flagging plain "bank transfer" mentions, which would likely reduce the false-positive rate without materially hurting recall.
-- The experimental ML classifier (`scams/ml_model.py`) was not evaluated here since it is already explicitly labelled experimental and is not the primary scam-risk output — a similar independent-set evaluation for it is a reasonable next step.
+The checker is still a fixed list of patterns. It cannot read links, check senders or judge context, and a scam written in wording outside the list scores zero. For that reason the page never describes a message as safe, and the lowest band says only that no known warning signs were found.
 
 ## Limitations
 
-This is a small (38-message), UK-context, English-language validation set authored by one person. It is not a statistically representative sample of real scam traffic, and a low false-positive/recall count here should not be read as a precise population-level accuracy estimate — only as directional evidence that generalisation beyond the rule library's specific phrases is currently weak. See [RESPONSIBLE_AI.md](../RESPONSIBLE_AI.md) for the project's full limitations statement.
+Both sets are small, UK-context and English-language, and neither is a sample of real scam traffic. The figures are evidence that the rework generalises beyond its own examples, not population-level accuracy. The experimental ML classifier (`scams/ml_model.py`) was not evaluated and is not shown on the page. See [RESPONSIBLE_AI.md](../RESPONSIBLE_AI.md) for the project's full limitations statement.

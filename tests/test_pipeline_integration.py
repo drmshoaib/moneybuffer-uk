@@ -15,6 +15,7 @@ import pytest
 from moneybuffer.data_generation.households import generate_households
 from moneybuffer.recommendations.action_engine import generate_combined_action_plan
 from moneybuffer.resilience.score import calculate_resilience_score
+from moneybuffer.scams.classifier import RISK_BANDS as SCAM_RISK_BANDS
 from moneybuffer.scams.classifier import calculate_scam_risk_score
 from moneybuffer.stress_testing.income_shocks import apply_income_shock
 from moneybuffer.stress_testing.scenario_engine import (
@@ -23,10 +24,12 @@ from moneybuffer.stress_testing.scenario_engine import (
 )
 
 VALID_RESILIENCE_BANDS = {"Stable", "Watch", "Vulnerable", "Critical"}
-VALID_SCAM_BANDS = {"Low", "Medium", "High", "Severe"}
+VALID_SCAM_BANDS = set(SCAM_RISK_BANDS)
+ELEVATED_SCAM_BANDS = set(SCAM_RISK_BANDS[2:])
+QUIET_SCAM_BANDS = set(SCAM_RISK_BANDS[:2])
 
 # An obvious high-risk message hitting urgency, secrecy, risky payment, and
-# a suspicious shortlink — expected to score Severe or High.
+# a suspicious shortlink: expected to show several or strong warning signs.
 HIGH_RISK_MESSAGE = (
     "URGENT: Your Barclays account will be suspended today. "
     "Please transfer your funds immediately via bank transfer to a safe account. "
@@ -155,8 +158,8 @@ def test_full_pipeline_vulnerable_household_with_scam() -> None:
 
     assert 0 <= scam_risk_score <= 100
     assert scam_risk_band in VALID_SCAM_BANDS
-    assert scam_risk_band in {"High", "Severe"}, (
-        f"Expected High or Severe scam band for an obvious scam, got {scam_risk_band!r}"
+    assert scam_risk_band in ELEVATED_SCAM_BANDS, (
+        f"Expected an elevated scam band for an obvious scam, got {scam_risk_band!r}"
     )
     assert isinstance(scam_result["red_flags"], list)
     assert len(scam_result["red_flags"]) > 0, "Expected at least one red flag detected"
@@ -181,12 +184,12 @@ def test_full_pipeline_vulnerable_household_with_scam() -> None:
     assert isinstance(action_plan["disclaimer"], str)
     assert len(action_plan["disclaimer"]) > 0
 
-    # With a High/Severe scam signal, urgent actions must include stop-and-verify
+    # With an elevated scam signal, urgent actions must include stop-and-check
     # language so the user is warned before taking any financial action.
     urgent_text = " ".join(action_plan["urgent_actions"]).lower()
-    assert scam_risk_band in {"High", "Severe"}
+    assert scam_risk_band in ELEVATED_SCAM_BANDS
     assert len(action_plan["urgent_actions"]) > 0, (
-        "Expected at least one urgent action when scam risk is High or Severe"
+        "Expected at least one urgent action when the scam band is elevated"
     )
     assert any(
         phrase in urgent_text
@@ -248,8 +251,8 @@ def test_full_pipeline_stable_household_with_low_risk_message() -> None:
     scam_risk_band = str(scam_result["risk_band"])
 
     assert scam_risk_band in VALID_SCAM_BANDS
-    assert scam_risk_band in {"Low", "Medium"}, (
-        f"Expected Low or Medium scam band for a legitimate message, "
+    assert scam_risk_band in QUIET_SCAM_BANDS, (
+        f"Expected few or no warning signs for a legitimate message, "
         f"got {scam_risk_band!r}"
     )
 
@@ -273,9 +276,9 @@ def test_full_pipeline_stable_household_with_low_risk_message() -> None:
 
     # No stop-and-verify urgency should be injected for a low-risk message.
     urgent_text = " ".join(action_plan["urgent_actions"]).lower()
-    scam_stop_phrases = ("pause before sending", "verify the request through official")
+    scam_stop_phrases = ("do not pay or share", "do not use a link")
     assert not any(phrase in urgent_text for phrase in scam_stop_phrases), (
-        "Scam stop-and-verify actions should not appear for a Low/Medium scam risk"
+        "Scam stop-and-check actions should not appear for a quiet scam band"
     )
 
     assert isinstance(action_plan["disclaimer"], str)

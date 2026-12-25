@@ -9,7 +9,13 @@ import pandas as pd
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
-from moneybuffer.resilience.explanations import explain_score
+from moneybuffer.recommendations.support_links import (
+    ELEVATED_SCAM_BANDS,
+    SCAM_REPORTING_STEPS,
+    SUPPORT_RESOURCES,
+)
+from moneybuffer.resilience.bands import band_label
+from moneybuffer.resilience.explanations import describe_score_parts
 
 # ---------------------------------------------------------------------------
 # Layout constants
@@ -28,34 +34,37 @@ _DISCLAIMER = (
     "Outputs are illustrative only. Always verify important information independently."
 )
 
-# Always included regardless of dynamic support-link triggers.
-FIXED_SUPPORT_LINKS: tuple[tuple[str, str, str], ...] = (
-    (
-        "MoneyHelper",
-        "moneyhelper.org.uk",
-        "Budgeting, debt guidance, pensions and money problems.",
-    ),
-    (
-        "StepChange Debt Charity",
-        "stepchange.org",
-        "Free debt advice.",
-    ),
-    (
-        "Citizens Advice",
-        "citizensadvice.org.uk",
-        "Debt, benefits, bills and consumer rights.",
-    ),
-    (
-        "Action Fraud",
-        "actionfraud.police.uk",
-        "Report fraud and cyber crime.",
-    ),
-    (
-        "FCA ScamSmart",
-        "fca.org.uk/scamsmart",
-        "Investment and pension scam checks.",
-    ),
+# The built-in PDF fonts cover Latin-1 only. Common typographic characters are
+# mapped to plain ones; anything else outside Latin-1 becomes a question mark
+# so that pasted text can never stop the report from being built.
+_PLAIN_CHARACTERS = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2026": "...",
+        "\u2022": "-",
+        "\u00a0": " ",
+        "\u200b": "",
+    }
 )
+
+
+def to_latin1(text: str) -> str:
+    """Return text that the built-in PDF fonts can draw."""
+
+    plain = str(text).translate(_PLAIN_CHARACTERS)
+    return plain.encode("latin-1", "replace").decode("latin-1")
+
+
+class _ReportPDF(FPDF):
+    """FPDF that accepts any text by reducing it to Latin-1 first."""
+
+    def normalize_text(self, text: str) -> str:
+        return super().normalize_text(to_latin1(text))
 
 
 # ---------------------------------------------------------------------------
@@ -121,7 +130,7 @@ def _render_header(pdf: FPDF) -> None:
     pdf.cell(
         0,
         14,
-        "MoneyBuffer UK  --  Educational Financial Resilience Summary",
+        "MoneyBuffer UK: your money resilience summary",
         align="C",
         fill=True,
         new_x=XPos.LMARGIN,
@@ -168,74 +177,76 @@ def _render_disclaimer(pdf: FPDF) -> None:
 
 
 def _render_household_summary(pdf: FPDF, row: pd.Series) -> None:
-    _section_title(pdf, "Household Summary")
+    _section_title(pdf, "Your result")
 
-    household_type = str(_v(row, "household_type", "Not specified"))
-    household_id = str(_v(row, "household_id", ""))
+    household_type = str(_v(row, "household_type", ""))
     score = float(_v(row, "resilience_score", 0))
     risk_band = str(_v(row, "risk_band", "Unknown"))
-    runway = float(_v(row, "emergency_runway_months", 0))
-    surplus = float(_v(row, "monthly_surplus", 0))
-    ess_ratio = float(_v(row, "essential_spending_ratio", 0))
-    dsr = float(_v(row, "debt_service_ratio", 0))
+    cap_reason = str(_v(row, "band_cap_reason", ""))
 
-    if household_id:
-        _kv(pdf, "Household ID:", household_id)
-    _kv(pdf, "Household type:", household_type)
-    _kv(pdf, "Resilience score:", f"{score:.1f} / 100")
-    _kv(pdf, "Risk band:", risk_band)
-    _kv(pdf, "Emergency runway:", f"{runway:.1f} months")
-    surplus_sign = "" if surplus >= 0 else "-"
-    _kv(pdf, "Monthly surplus:", f"GBP {surplus_sign}{abs(surplus):,.0f}")
-    _kv(pdf, "Essential spending ratio:", f"{ess_ratio:.0%}")
-    _kv(pdf, "Debt service ratio:", f"{dsr:.0%}")
+    if household_type:
+        _kv(pdf, "Budget:", household_type)
+    _kv(pdf, "Resilience score:", f"{score:.0f} out of 100")
+    _kv(pdf, "Rating:", band_label(risk_band))
+    if cap_reason:
+        _kv(pdf, "Why not Stable:", cap_reason)
 
 
 def _render_explanations(pdf: FPDF, row: pd.Series) -> None:
-    _section_title(pdf, "Key Score Drivers")
-    for explanation in explain_score(row):
-        _bullet(pdf, explanation)
+    _section_title(pdf, "What is behind the score")
+    for part in describe_score_parts(row):
+        _kv(
+            pdf,
+            f"{part['label']}:",
+            f"{part['measure'].capitalize()}. {part['status']} "
+            f"({part['points']:.0f} of {part['max_points']:.0f} points). "
+            f"{part['scale']}",
+        )
 
 
 def _render_scam_summary(pdf: FPDF, scam_result: dict[str, Any]) -> None:
-    _section_title(pdf, "Scam-Risk Summary")
-    _kv(pdf, "Risk score:", f"{scam_result.get('risk_score', 0)} / 100")
-    _kv(pdf, "Risk band:", str(scam_result.get("risk_band", "Unknown")))
-    _kv(pdf, "Scam type:", str(scam_result.get("scam_type", "Not classified")))
+    _section_title(pdf, "Message check")
+    _kv(pdf, "Result:", str(scam_result.get("risk_band", "Unknown")))
+    _kv(pdf, "Looks like:", str(scam_result.get("scam_type", "Not recognised")))
 
     red_flags = list(scam_result.get("red_flags", []))
     if red_flags:
-        _subsection(pdf, "Red flags detected:")
+        _subsection(pdf, "Warning signs found:")
         for flag in red_flags[:6]:
-            label = str(flag.get("label", "Unknown flag"))
+            label = str(flag.get("label", "Warning sign"))
             matches = list(flag.get("matches", []))
             suffix = f": {', '.join(str(m) for m in matches[:3])}" if matches else ""
             _bullet(pdf, f"{label}{suffix}")
 
     action = str(scam_result.get("recommended_action", ""))
     if action:
-        _kv(pdf, "Recommended action:", action)
+        _kv(pdf, "What to do:", action)
+
+    if str(scam_result.get("risk_band", "")) in ELEVATED_SCAM_BANDS:
+        _subsection(pdf, "How to check and report it:")
+        for title, detail in SCAM_REPORTING_STEPS:
+            _bullet(pdf, f"{title}. {detail}")
 
 
 def _render_action_plan(pdf: FPDF, action_plan: dict[str, Any]) -> None:
-    _section_title(pdf, "Action Plan")
+    _section_title(pdf, "What to look at")
 
     urgent = list(action_plan.get("urgent_actions", []))
     medium = list(action_plan.get("medium_term_actions", []))
     positive = list(action_plan.get("positive_actions", []))
 
     if urgent:
-        _subsection(pdf, "Urgent actions")
+        _subsection(pdf, "Look at first")
         for action in urgent:
             _bullet(pdf, action)
 
     if medium:
-        _subsection(pdf, "Medium-term actions")
+        _subsection(pdf, "Worth doing soon")
         for action in medium:
             _bullet(pdf, action)
 
     if positive:
-        _subsection(pdf, "Positive actions")
+        _subsection(pdf, "Going well")
         for action in positive:
             _bullet(pdf, action)
 
@@ -251,20 +262,11 @@ def _render_action_plan(pdf: FPDF, action_plan: dict[str, Any]) -> None:
 
 
 def _render_support_links(pdf: FPDF) -> None:
-    _section_title(pdf, "UK Support Resources")
-    pdf.set_font("Helvetica", "I", 8)
-    pdf.set_text_color(*_GREY)
-    pdf.cell(
-        0,
-        4,
-        "Provided for educational signposting only.",
-        new_x=XPos.LMARGIN,
-        new_y=YPos.NEXT,
-    )
-    pdf.set_text_color(0, 0, 0)
-    pdf.ln(2)
-    for name, url, use_case in FIXED_SUPPORT_LINKS:
-        _kv(pdf, f"{name}:", f"{url}  --  {use_case}")
+    _section_title(pdf, "Free UK help")
+    for resource in SUPPORT_RESOURCES:
+        address = resource["url"].removeprefix("https://").strip("/")
+        phone = f" or {resource['phone']}" if "phone" in resource else ""
+        _kv(pdf, f"{resource['name']}:", f"{address}{phone}. {resource['use_case']}")
 
 
 # ---------------------------------------------------------------------------
@@ -277,13 +279,13 @@ def build_pdf_report(
     action_plan: dict[str, Any],
     scam_result: dict[str, Any] | None = None,
 ) -> bytes:
-    """Generate a one-page educational PDF summary. Returns raw PDF bytes.
+    """Generate an educational PDF summary and return its bytes.
 
-    The report covers the household resilience snapshot, top score drivers,
-    an optional scam-risk summary, the action plan, and fixed UK support links.
-    No user-sensitive data beyond the figures entered into the app is included.
+    The report covers the score and what is behind it, an optional message
+    check, the prompts from the action plan and the UK support organisations.
+    Text is reduced to Latin-1 first, so pasted characters cannot stop it.
     """
-    pdf = FPDF()
+    pdf = _ReportPDF()
     pdf.set_auto_page_break(auto=True, margin=_MARGIN)
     pdf.set_margins(_MARGIN, _MARGIN, _MARGIN)
     pdf.add_page()

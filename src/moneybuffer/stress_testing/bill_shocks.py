@@ -4,9 +4,22 @@ from __future__ import annotations
 
 import pandas as pd
 
-ALLOWED_RENT_OR_MORTGAGE_INCREASE_PCTS = {0.05, 0.10, 0.15}
-ALLOWED_ENERGY_BILL_INCREASE_AMOUNTS = {50.0, 100.0, 150.0}
-ALLOWED_UNEXPECTED_EXPENSE_AMOUNTS = {300.0, 500.0, 1000.0, 1500.0, 2000.0, 3000.0}
+
+def draw_on_savings(df: pd.DataFrame, amount: pd.Series | float) -> pd.DataFrame:
+    """Take an amount out of savings in place, borrowing whatever savings cannot cover.
+
+    A cost does not disappear when savings run out. The part savings cannot
+    meet is recorded in ``unfunded_shortfall`` and added to the credit card
+    balance, on the assumption that it is borrowed.
+    """
+
+    savings = df["savings_balance"].astype(float)
+    shortfall = (amount - savings).clip(lower=0)
+    df["savings_balance"] = (savings - amount).clip(lower=0)
+    df["credit_card_balance"] = df["credit_card_balance"].astype(float) + shortfall
+    earlier = df["unfunded_shortfall"] if "unfunded_shortfall" in df.columns else 0.0
+    df["unfunded_shortfall"] = earlier + shortfall
+    return df
 
 
 def apply_bill_shock(
@@ -35,11 +48,9 @@ def apply_bill_shock(
 
 
 def apply_unexpected_expense(df: pd.DataFrame, amount: float) -> pd.DataFrame:
-    """Apply a one-off expense by reducing available savings."""
+    """Apply a one-off expense to savings, borrowing any part they cannot cover."""
 
     if amount < 0:
         raise ValueError("amount must be non-negative")
 
-    stressed = df.copy()
-    stressed["savings_balance"] = (stressed["savings_balance"] - amount).clip(lower=0)
-    return stressed
+    return draw_on_savings(df.copy(), float(amount))

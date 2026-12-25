@@ -11,9 +11,9 @@ SRC_PATH = PROJECT_ROOT / "src"
 if str(SRC_PATH) not in sys.path:
     sys.path.insert(0, str(SRC_PATH))
 
-# A message is treated as "flagged" when its risk band is above "Low"
-# (score > 20), matching the band cut-offs in scams/classifier.py.
-FLAGGED_BANDS = {"Medium", "High", "Severe"}
+# A message is treated as "flagged" when the checker finds any warning sign,
+# that is, when its band is above the first one in scams/classifier.py.
+UNFLAGGED_BAND = "No known warning signs"
 
 
 def main() -> None:
@@ -31,7 +31,7 @@ def main() -> None:
 
     for message, is_scam, category in VALIDATION_MESSAGES:
         result = calculate_scam_risk_score(message)
-        flagged = result["risk_band"] in FLAGGED_BANDS
+        flagged = result["risk_band"] != UNFLAGGED_BAND
 
         if is_scam and flagged:
             true_positives += 1

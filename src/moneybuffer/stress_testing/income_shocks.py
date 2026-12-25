@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-ALLOWED_INCOME_DROP_PCTS = {0.20, 0.40, 1.00}
+from moneybuffer.stress_testing.bill_shocks import draw_on_savings
 
 
 def apply_income_shock(
@@ -12,7 +12,11 @@ def apply_income_shock(
     pct_drop: float,
     duration_months: int = 1,
 ) -> pd.DataFrame:
-    """Reduce monthly income and model savings drawdown over the shock duration."""
+    """Reduce monthly income and draw the shortfall from savings for the duration.
+
+    Once savings are used up the remaining shortfall is treated as borrowing;
+    see ``draw_on_savings``.
+    """
 
     if pct_drop < 0 or pct_drop > 1:
         raise ValueError("pct_drop must be between 0 and 1")
@@ -39,9 +43,7 @@ def apply_income_shock(
     )
     stressed_surplus = stressed["monthly_income"] - recurring_spending
     total_drawdown = (-stressed_surplus.clip(upper=0)) * duration_months
-    stressed["savings_balance"] = (stressed["savings_balance"] - total_drawdown).clip(
-        lower=0
-    )
+    draw_on_savings(stressed, total_drawdown)
     stressed["pre_shock_monthly_income"] = original_income
     stressed["pre_shock_savings_balance"] = original_savings
     stressed["trajectory_start_savings_balance"] = original_savings

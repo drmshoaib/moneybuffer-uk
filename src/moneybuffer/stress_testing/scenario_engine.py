@@ -10,6 +10,7 @@ from moneybuffer.resilience import calculate_resilience_score
 from moneybuffer.stress_testing.bill_shocks import (
     apply_bill_shock,
     apply_unexpected_expense,
+    draw_on_savings,
 )
 from moneybuffer.stress_testing.income_shocks import apply_income_shock
 
@@ -23,6 +24,7 @@ COMPARISON_COLUMNS = [
     "stressed_monthly_surplus",
     "baseline_runway_months",
     "stressed_runway_months",
+    "unfunded_shortfall",
 ]
 
 
@@ -133,10 +135,13 @@ def apply_compound_scenario(
             stressed["debt_repayments"] + debt_payment_increase_amount
         )
     if unexpected_expense_amount > 0:
-        stressed["savings_balance"] = (
-            stressed["savings_balance"] - unexpected_expense_amount
-        ).clip(lower=0)
+        draw_on_savings(stressed, float(unexpected_expense_amount))
     trajectory_start_savings = stressed["savings_balance"].astype(float)
+    trajectory_start_shortfall = (
+        stressed["unfunded_shortfall"].astype(float)
+        if "unfunded_shortfall" in stressed.columns
+        else 0.0
+    )
 
     if income_drop_pct > 0:
         recurring_spending = (
@@ -154,13 +159,12 @@ def apply_compound_scenario(
         )
         stressed_surplus = stressed["monthly_income"] - recurring_spending
         total_drawdown = (-stressed_surplus.clip(upper=0)) * duration_months
-        stressed["savings_balance"] = (
-            stressed["savings_balance"] - total_drawdown
-        ).clip(lower=0)
+        draw_on_savings(stressed, total_drawdown)
 
     stressed["pre_shock_monthly_income"] = original_income
     stressed["pre_shock_savings_balance"] = original_savings
     stressed["trajectory_start_savings_balance"] = trajectory_start_savings
+    stressed["trajectory_start_shortfall"] = trajectory_start_shortfall
     stressed["shock_duration_months"] = duration_months
 
     return calculate_resilience_score(stressed)
@@ -189,6 +193,11 @@ def compare_baseline_vs_stress(
             "stressed_monthly_surplus": stressed["monthly_surplus"],
             "baseline_runway_months": baseline["emergency_runway_months"],
             "stressed_runway_months": stressed["emergency_runway_months"],
+            "unfunded_shortfall": (
+                stressed["unfunded_shortfall"]
+                if "unfunded_shortfall" in stressed.columns
+                else 0.0
+            ),
         }
     )
 
@@ -222,6 +231,7 @@ def summarise_compound_scenario(
         "stressed_monthly_surplus",
         "baseline_runway_months",
         "stressed_runway_months",
+        "unfunded_shortfall",
     ]
     available_columns = [
         column for column in output_columns if column in comparison.columns
@@ -257,11 +267,15 @@ def simulate_runway_over_time(
         + float(scored["debt_repayments"])
     )
     records: list[dict[str, float | int | bool]] = []
+    # The running balance may go below zero: the negative part is the amount
+    # the household would have to borrow or leave unpaid by that month.
+    balance = savings_balance - float(scored.get("trajectory_start_shortfall", 0.0))
 
     for month in range(1, duration_months + 1):
         income = shocked_income if month <= shock_duration_months else recovered_income
         monthly_surplus = income - recurring_spending
-        savings_balance = max(0.0, savings_balance + monthly_surplus)
+        balance += monthly_surplus
+        savings_balance = max(0.0, balance)
         is_depleted = savings_balance <= 0
         records.append(
             {
@@ -274,6 +288,7 @@ def simulate_runway_over_time(
                 ),
                 "monthly_surplus": monthly_surplus,
                 "savings_balance": savings_balance,
+                "cumulative_shortfall": max(0.0, -balance),
                 "is_depleted": is_depleted,
             }
         )

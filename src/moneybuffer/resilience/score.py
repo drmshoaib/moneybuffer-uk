@@ -5,8 +5,12 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from moneybuffer.resilience.bands import assign_risk_band
-from moneybuffer.resilience.features import calculate_resilience_features
+from moneybuffer.resilience.bands import (
+    assign_risk_band,
+    band_cap_reason,
+    cap_risk_band,
+)
+from moneybuffer.resilience.features import _safe_ratio, calculate_resilience_features
 
 SUB_SCORE_COLUMNS = [
     "emergency_runway_score",
@@ -15,6 +19,15 @@ SUB_SCORE_COLUMNS = [
     "surplus_score",
     "credit_dependency_score",
 ]
+
+# The weight of each part in the final score. They sum to 1.
+SCORE_WEIGHTS: dict[str, float] = {
+    "emergency_runway_score": 0.32,
+    "essential_spending_score": 0.22,
+    "debt_service_score": 0.20,
+    "surplus_score": 0.18,
+    "credit_dependency_score": 0.08,
+}
 
 # ---------------------------------------------------------------------------
 # Control-point tables
@@ -39,21 +52,21 @@ SUB_SCORE_COLUMNS = [
 # docs/scoring_rationale.md), not a fitted statistical model.
 # ---------------------------------------------------------------------------
 
-_RUNWAY_POINTS: list[tuple[float, float]] = [
+RUNWAY_POINTS: list[tuple[float, float]] = [
     (0.0, 0.0),
     (1.0, 25.0),  # ~31% of UK adults hold less than this buffer (FCA 2024)
     (3.0, 65.0),  # MoneyHelper/StepChange minimum guidance, not the ideal target
     (6.0, 100.0),  # MoneyHelper/StepChange ideal emergency-savings target
 ]
 
-_ESSENTIAL_SPENDING_POINTS: list[tuple[float, float]] = [
+ESSENTIAL_SPENDING_POINTS: list[tuple[float, float]] = [
     (0.45, 100.0),  # ~ONS national average essential spending share
     (0.60, 70.0),  # above-average burden, approaching poorest-quintile territory
     (0.75, 35.0),
     (0.90, 0.0),
 ]
 
-_DEBT_SERVICE_POINTS: list[tuple[float, float]] = [
+DEBT_SERVICE_POINTS: list[tuple[float, float]] = [
     (0.10, 100.0),
     (0.20, 75.0),
     (0.30, 40.0),  # near the debt-service level where UK adults self-report
@@ -63,7 +76,7 @@ _DEBT_SERVICE_POINTS: list[tuple[float, float]] = [
 ]
 
 # Surplus expressed as a ratio of monthly income (can be negative)
-_SURPLUS_RATIO_POINTS: list[tuple[float, float]] = [
+SURPLUS_RATIO_POINTS: list[tuple[float, float]] = [
     (-0.10, 0.0),
     (0.00, 40.0),
     (0.10, 75.0),
@@ -71,7 +84,7 @@ _SURPLUS_RATIO_POINTS: list[tuple[float, float]] = [
 ]
 
 # Credit-card + overdraft balances as a multiple of monthly income
-_CREDIT_DEPENDENCY_POINTS: list[tuple[float, float]] = [
+CREDIT_DEPENDENCY_POINTS: list[tuple[float, float]] = [
     (0.00, 100.0),
     (0.25, 70.0),
     (0.50, 40.0),
@@ -110,6 +123,30 @@ def _apply_piecewise(series: pd.Series, points: list[tuple[float, float]]) -> pd
     return pd.Series(fn(series.to_numpy(dtype=float)), index=series.index)
 
 
+_MEASURE_FOR_PART: dict[str, tuple[str, list[tuple[float, float]]]] = {
+    "emergency_runway_score": ("emergency_runway_months", RUNWAY_POINTS),
+    "essential_spending_score": ("essential_spending_ratio", ESSENTIAL_SPENDING_POINTS),
+    "debt_service_score": ("debt_service_ratio", DEBT_SERVICE_POINTS),
+    "credit_dependency_score": ("credit_dependency_ratio", CREDIT_DEPENDENCY_POINTS),
+}
+
+
+def part_score(row: pd.Series, score_key: str) -> float:
+    """Return one part's 0-100 score from a row, scored or not.
+
+    A scored row carries the sub-score. For a row that has only the underlying
+    measure, the sub-score is worked out from the same curve; with neither, the
+    part is treated as full marks so that it triggers nothing.
+    """
+
+    if score_key in row:
+        return float(row[score_key])
+    measure, points = _MEASURE_FOR_PART.get(score_key, ("", []))
+    if measure and measure in row:
+        return piecewise_score(float(row[measure]), points)
+    return 100.0
+
+
 # ---------------------------------------------------------------------------
 # Sub-score functions
 # ---------------------------------------------------------------------------
@@ -117,20 +154,13 @@ def _apply_piecewise(series: pd.Series, points: list[tuple[float, float]]) -> pd
 
 def _runway_score(runway_months: pd.Series) -> pd.Series:
     # inf → natural clamp to 100 inside piecewise_score; -inf → 0
-    return _apply_piecewise(runway_months, _RUNWAY_POINTS)
+    return _apply_piecewise(runway_months, RUNWAY_POINTS)
 
 
 def _surplus_score(monthly_surplus: pd.Series, monthly_income: pd.Series) -> pd.Series:
-    surplus_ratio = pd.Series(
-        np.divide(
-            monthly_surplus.astype(float),
-            monthly_income.astype(float),
-            out=np.zeros(len(monthly_surplus), dtype=float),
-            where=monthly_income.to_numpy(dtype=float) != 0,
-        ),
-        index=monthly_surplus.index,
-    )
-    return _apply_piecewise(surplus_ratio, _SURPLUS_RATIO_POINTS)
+    # With no income any shortfall sits at the ratio floor, which scores zero.
+    surplus_ratio = _safe_ratio(monthly_surplus, monthly_income)
+    return _apply_piecewise(surplus_ratio, SURPLUS_RATIO_POINTS)
 
 
 # ---------------------------------------------------------------------------
@@ -145,29 +175,40 @@ def calculate_resilience_score(df: pd.DataFrame | pd.Series) -> pd.DataFrame:
 
     scored["emergency_runway_score"] = _runway_score(scored["emergency_runway_months"])
     scored["essential_spending_score"] = _apply_piecewise(
-        scored["essential_spending_ratio"], _ESSENTIAL_SPENDING_POINTS
+        scored["essential_spending_ratio"], ESSENTIAL_SPENDING_POINTS
     )
     scored["debt_service_score"] = _apply_piecewise(
-        scored["debt_service_ratio"], _DEBT_SERVICE_POINTS
+        scored["debt_service_ratio"], DEBT_SERVICE_POINTS
     )
     scored["surplus_score"] = _surplus_score(
         scored["monthly_surplus"], scored["monthly_income"]
     )
     scored["credit_dependency_score"] = _apply_piecewise(
-        scored["credit_dependency_ratio"], _CREDIT_DEPENDENCY_POINTS
+        scored["credit_dependency_ratio"], CREDIT_DEPENDENCY_POINTS
     )
 
-    scored["resilience_score"] = (
-        (
-            0.32 * scored["emergency_runway_score"]
-            + 0.22 * scored["essential_spending_score"]
-            + 0.20 * scored["debt_service_score"]
-            + 0.18 * scored["surplus_score"]
-            + 0.08 * scored["credit_dependency_score"]
+    weighted = pd.Series(0.0, index=scored.index)
+    for column, weight in SCORE_WEIGHTS.items():
+        weighted = weighted + weight * scored[column]
+    scored["resilience_score"] = weighted.clip(lower=0, upper=100).round(1)
+    scored["score_band"] = scored["resilience_score"].apply(assign_risk_band)
+    scored["band_cap_reason"] = [
+        band_cap_reason(band, runway, surplus)
+        for band, runway, surplus in zip(
+            scored["score_band"],
+            scored["emergency_runway_months"],
+            scored["monthly_surplus"],
+            strict=True,
         )
-        .clip(lower=0, upper=100)
-        .round(1)
-    )
-    scored["risk_band"] = scored["resilience_score"].apply(assign_risk_band)
+    ]
+    scored["risk_band"] = [
+        cap_risk_band(band, runway, surplus)
+        for band, runway, surplus in zip(
+            scored["score_band"],
+            scored["emergency_runway_months"],
+            scored["monthly_surplus"],
+            strict=True,
+        )
+    ]
 
     return scored

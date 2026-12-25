@@ -1,15 +1,29 @@
-"""Educational action-plan generation for MoneyBuffer UK."""
+"""Educational action-plan generation for MoneyBuffer UK.
+
+Every prompt is triggered by the same sub-scores and bands that the score uses
+(see ``moneybuffer.resilience.bands``), so a budget rated weak on one part
+always gets a prompt about that part.
+"""
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 import pandas as pd
 
 from moneybuffer.recommendations.support_links import (
+    ELEVATED_SCAM_BANDS,
     SupportLink,
     get_relevant_support_links,
 )
+from moneybuffer.resilience.bands import (
+    RUNWAY_MINIMUM_MONTHS,
+    VERY_WEAK_PART_SCORE,
+    WEAK_PART_SCORE,
+)
+from moneybuffer.resilience.score import part_score
+
+Urgency = Literal["urgent", "medium"]
 
 
 class ActionPlan(TypedDict):
@@ -28,122 +42,157 @@ DISCLAIMER = (
     "advice, or personalised product recommendations."
 )
 
+_MAINTAIN = (
+    "Nothing in this budget stands out as weak. A check every few months, and "
+    "after any change in income or rent, keeps it that way."
+)
+
 
 def _value(row: pd.Series, key: str, default: Any = 0) -> Any:
     return row[key] if key in row else default
 
 
-def generate_financial_actions(row: pd.Series) -> list[str]:
-    """Generate cautious educational financial actions from a scored household row."""
+def _graded_financial_actions(row: pd.Series) -> list[tuple[Urgency, str]]:
+    """Return every prompt the budget triggers, each marked urgent or medium."""
 
-    actions: list[str] = []
+    actions: list[tuple[Urgency, str]] = []
     risk_band = str(_value(row, "risk_band", ""))
-    emergency_runway_months = float(_value(row, "emergency_runway_months", 0))
-    debt_service_ratio = float(_value(row, "debt_service_ratio", 0))
+    income = float(_value(row, "monthly_income", 0))
+    essential_spending = float(_value(row, "essential_spending", 0))
+    savings = float(_value(row, "savings_balance", 0))
+    runway_months = float(_value(row, "emergency_runway_months", 0))
     monthly_surplus = float(_value(row, "monthly_surplus", 0))
-    credit_dependency_ratio = float(_value(row, "credit_dependency_ratio", 0))
-    essential_spending_ratio = float(_value(row, "essential_spending_ratio", 0))
+    debt_ratio = float(_value(row, "debt_service_ratio", 0))
+    essentials_ratio = float(_value(row, "essential_spending_ratio", 0))
+    credit_balance = float(_value(row, "overdraft_balance", 0)) + float(
+        _value(row, "credit_card_balance", 0)
+    )
+    debt_score = part_score(row, "debt_service_score")
+    essentials_score = part_score(row, "essential_spending_score")
+    credit_score = part_score(row, "credit_dependency_score")
+    # A row without an income figure is taken to have one.
+    has_income = income > 0 or "monthly_income" not in row
 
-    if risk_band == "Critical":
-        actions.extend(
-            [
-                (
-                    "Consider reviewing essential bills to identify any immediate "
-                    "pressure points."
-                ),
-                (
-                    "You may want to contact creditors or providers early if payment "
-                    "difficulty is likely."
-                ),
-                (
-                    "If you are struggling, consider contacting free debt advice "
-                    "support from a reputable UK charity or public service."
-                ),
-            ]
-        )
-
-    if emergency_runway_months < 1:
+    if not has_income and (essential_spending > 0 or monthly_surplus < 0):
         actions.append(
-            "Your emergency savings cover about "
-            f"{emergency_runway_months:.1f} months of essential spending, leaving "
-            "little buffer for an unexpected bill or income disruption. You may "
-            "want to consider building an emergency buffer before increasing "
-            "discretionary spending."
-        )
-
-    if debt_service_ratio > 0.30:
-        actions.append(
-            "Your debt repayments are approximately "
-            f"{debt_service_ratio:.0%} of monthly income, which suggests debt "
-            "commitments may be placing pressure on your household budget. It "
-            "may be sensible to review high-interest debt commitments and free "
-            "debt support options."
+            (
+                "urgent",
+                "No income is entered. If that is your position, you may want to "
+                "check what support you can claim; Citizens Advice and "
+                "MoneyHelper both have free benefits checkers.",
+            )
         )
 
     if monthly_surplus < 0:
+        shortfall = abs(monthly_surplus)
+        if savings > 0:
+            lasts = (
+                f" At that rate savings of £{savings:,.0f} would last about "
+                f"{savings / shortfall:.0f} months."
+            )
+        else:
+            lasts = " There are no savings to cover the gap."
         actions.append(
-            "Your estimated monthly cashflow is negative by approximately "
-            f"£{abs(monthly_surplus):,.0f}, meaning spending and commitments "
-            "exceed income in this scenario. You may want to identify immediate "
-            "spending reductions or support options."
+            (
+                "urgent",
+                "Spending and commitments are about "
+                f"£{shortfall:,.0f} a month more than income.{lasts} You may "
+                "want to look at the largest costs first and at the free "
+                "support options below.",
+            )
         )
 
-    if essential_spending_ratio > 0.70:
+    if risk_band == "Critical":
         actions.append(
-            "Essential costs consume approximately "
-            f"{essential_spending_ratio:.0%} of income, leaving limited "
-            "flexibility. Consider reviewing core bills and checking whether "
-            "support schemes or tariff changes may be available."
+            (
+                "urgent",
+                "If a payment is likely to be missed, it usually helps to "
+                "contact the creditor or provider before it happens. A free "
+                "debt advice charity can talk through the options with you.",
+            )
         )
 
-    if credit_dependency_ratio > 0.5:
+    if has_income and debt_score < WEAK_PART_SCORE:
         actions.append(
-            "Consider reviewing reliance on overdraft or credit card borrowing."
+            (
+                "urgent" if debt_score < VERY_WEAK_PART_SCORE else "medium",
+                f"Debt repayments take about {debt_ratio:.0%} of income. That "
+                "leaves little room if a bill rises or income falls. You may "
+                "want to look at the most expensive borrowing first, and free "
+                "debt advice is available if repayments are a strain.",
+            )
         )
 
-    if not actions:
+    if runway_months < RUNWAY_MINIMUM_MONTHS:
+        text = (
+            f"Savings cover about {runway_months:.1f} months of essential "
+            "costs. MoneyHelper suggests three months as a starting point"
+        )
+        if essential_spending > 0:
+            target = RUNWAY_MINIMUM_MONTHS * essential_spending
+            text += (
+                f", which for this budget is £{target:,.0f}, or "
+                f"£{max(0.0, target - savings):,.0f} more than now"
+            )
+        actions.append(("medium", text + "."))
+
+    if has_income and essentials_score < WEAK_PART_SCORE:
         actions.append(
-            "Consider maintaining regular budget check-ins and reviewing your "
-            "emergency buffer."
+            (
+                "medium",
+                f"Essential costs take about {essentials_ratio:.0%} of income, "
+                "which leaves little to absorb a rise in any of them. It may be "
+                "worth checking tariffs, council tax band and any support "
+                "schemes you qualify for.",
+            )
+        )
+
+    if credit_balance > 0 and credit_score < WEAK_PART_SCORE:
+        actions.append(
+            (
+                "medium",
+                f"Overdraft and card balances come to £{credit_balance:,.0f}. "
+                "Balances of this size cost interest every month and are hard "
+                "to clear if income falls, so you may want a plan to bring "
+                "them down.",
+            )
         )
 
     return actions
 
 
-def generate_scam_actions(scam_result: dict[str, Any]) -> list[str]:
-    """Generate cautious educational scam-risk actions."""
+def generate_financial_actions(row: pd.Series) -> list[str]:
+    """Generate cautious educational prompts from a scored household row."""
 
-    scam_risk_band = str(scam_result.get("risk_band", "Low"))
-    if scam_risk_band not in {"High", "Severe"}:
+    actions = [text for _, text in _graded_financial_actions(row)]
+    return actions or [_MAINTAIN]
+
+
+def generate_scam_actions(scam_result: dict[str, Any]) -> list[str]:
+    """Generate cautious educational prompts from a scam-check result."""
+
+    scam_risk_band = str(scam_result.get("risk_band", ""))
+    if scam_risk_band not in ELEVATED_SCAM_BANDS:
         return [
-            (
-                "It may be sensible to verify unexpected payment requests through "
-                "official channels."
-            )
+            "The checker looks for a fixed list of known patterns, so a message "
+            "it does not flag may still be a scam. Check any unexpected payment "
+            "request through a route you already trust."
         ]
 
     return [
-        (
-            "Consider pausing before sending money or sharing personal details "
-            "until the request is verified."
-        ),
-        (
-            "Verify the request through official channels, not links or numbers "
-            "in the message."
-        ),
-        (
-            "If payment has already been made, consider contacting your bank as "
-            "soon as possible."
-        ),
-        "Consider reporting the suspicious message through official reporting routes.",
+        "Do not pay or share personal details until you have checked the "
+        "request through a route you already trust.",
+        "Do not use a link or phone number from the message to check it.",
+        "If you have already paid or shared details, tell your bank straight away.",
+        "Report the message through the routes listed below.",
     ]
 
 
 _CROSS_FEATURE_ALERT = (
-    "This household is already financially vulnerable, and the message shows high "
-    "scam-risk indicators. A mistaken payment could materially reduce the available "
-    "safety buffer. Pause before sending money, verify through official channels, "
-    "and contact your bank immediately if money has already been sent."
+    "This budget has little room for a loss, and the message you checked shows "
+    "several known warning signs. A mistaken payment would be hard to absorb. "
+    "Pause before sending money, check through a route you already trust, and "
+    "tell your bank straight away if money has already been sent."
 )
 
 
@@ -151,18 +200,18 @@ def generate_cross_feature_alert(
     row: pd.Series,
     scam_result: dict[str, Any] | None,
 ) -> str | None:
-    """Return a combined alert when financial vulnerability meets high scam risk.
+    """Return a combined alert when financial vulnerability meets a likely scam.
 
     Returns ``None`` when either condition is absent, so callers can show the
-    alert only when both signals are present simultaneously.
+    alert only when both signals are present at once.
     """
     financial_risk_band = str(_value(row, "risk_band", ""))
     scam_risk_band = str(scam_result.get("risk_band", "")) if scam_result else ""
 
-    if financial_risk_band in {"Vulnerable", "Critical"} and scam_risk_band in {
-        "High",
-        "Severe",
-    }:
+    if (
+        financial_risk_band in {"Vulnerable", "Critical"}
+        and scam_risk_band in ELEVATED_SCAM_BANDS
+    ):
         return _CROSS_FEATURE_ALERT
 
     return None
@@ -172,62 +221,46 @@ def generate_combined_action_plan(
     row: pd.Series,
     scam_result: dict[str, Any] | None = None,
 ) -> ActionPlan:
-    """Create a grouped educational action plan from financial and scam-risk signals."""
+    """Create a grouped educational action plan from budget and scam-check signals."""
 
-    financial_actions = generate_financial_actions(row)
-    scam_actions = generate_scam_actions(scam_result) if scam_result else []
-    support_links = get_relevant_support_links(row, scam_result)
-
-    urgent_actions: list[str] = []
-    medium_term_actions: list[str] = []
+    graded = _graded_financial_actions(row)
+    urgent_actions = [text for urgency, text in graded if urgency == "urgent"]
+    medium_term_actions = [text for urgency, text in graded if urgency == "medium"]
     positive_actions: list[str] = []
 
-    risk_band = str(_value(row, "risk_band", ""))
+    scam_risk_band = str(scam_result.get("risk_band", "")) if scam_result else ""
+    # A message with few or no warning signs adds nothing to the budget plan;
+    # the message check carries its own caution.
+    if scam_result and scam_risk_band in ELEVATED_SCAM_BANDS:
+        urgent_actions.extend(generate_scam_actions(scam_result))
+
+    runway_months = float(_value(row, "emergency_runway_months", 0))
     monthly_surplus = float(_value(row, "monthly_surplus", 0))
-    emergency_runway_months = float(_value(row, "emergency_runway_months", 0))
-    scam_risk_band = str(scam_result.get("risk_band", "Low")) if scam_result else "Low"
-
-    if risk_band == "Critical" or monthly_surplus < 0:
-        urgent_actions.extend(
-            action
-            for action in financial_actions
-            if "debt advice" in action
-            or "immediate" in action
-            or "contact creditors" in action
-            or "support options" in action
-        )
-
-    if scam_risk_band in {"High", "Severe"}:
-        urgent_actions.extend(scam_actions)
-
-    medium_term_actions.extend(
-        action
-        for action in financial_actions
-        if action not in urgent_actions
-        and not action.startswith("Consider maintaining regular budget check-ins")
+    debt_score = part_score(row, "debt_service_score")
+    has_income = (
+        float(_value(row, "monthly_income", 0)) > 0 or "monthly_income" not in row
     )
 
-    if not urgent_actions and risk_band in {"Stable", "Watch"}:
+    if runway_months >= RUNWAY_MINIMUM_MONTHS:
         positive_actions.append(
-            "You may want to keep monitoring your budget and emergency savings "
-            "over time."
+            f"Savings cover about {min(runway_months, 24):.1f} months of "
+            "essential costs, above the three months MoneyHelper suggests as a "
+            "starting point."
         )
-
-    if emergency_runway_months >= 3:
+    if monthly_surplus > 0:
         positive_actions.append(
-            "Your emergency savings appear to cover several months of essential "
-            "spending."
+            f"About £{monthly_surplus:,.0f} is left each month after all "
+            "spending and repayments."
         )
-
-    if not positive_actions:
-        positive_actions.append(
-            "Small, regular reviews can help make financial pressure visible earlier."
-        )
+    if debt_score >= 75 and has_income:
+        positive_actions.append("Debt repayments take a small share of income.")
+    if not graded:
+        positive_actions.append(_MAINTAIN)
 
     return {
         "urgent_actions": urgent_actions,
         "medium_term_actions": medium_term_actions,
         "positive_actions": positive_actions,
-        "support_links": support_links,
+        "support_links": get_relevant_support_links(row, scam_result),
         "disclaimer": DISCLAIMER,
     }
